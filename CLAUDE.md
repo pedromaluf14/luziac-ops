@@ -6,7 +6,7 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
 
 ## Como funciona
 - **Tela**: `index.html` + `style.css` + `app.js`, sem build, publicados pelo GitHub Pages (`main` / raiz).
-  Endereço: https://pedromaluf14.github.io/luziac-ops/
+  Endereço: https://ops.luziac.com.br (arquivo `CNAME`; o endereço antigo do github.io redireciona)
 - **Dados e login**: Supabase (projeto "LUZIAC Ops", região São Paulo). URL e chave pública em `config.js`
   (a chave publishable é feita para o navegador; quem protege os dados é o login + RLS).
 - **Banco**: os arquivos em `supabase/` são aplicados à mão, em ordem, no SQL Editor do Supabase.
@@ -22,7 +22,19 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
 - Tarefa = card com cliente, responsável, entrega e **checklist de etapas, cada uma com dono e prazo**.
   A tarefa fica "com" quem tem a **próxima etapa pendente** (`holder()` em `app.js`); é isso que alimenta
   os avisos "Para você" e o perfil da pessoa.
-- Etapas do Kanban (`COLS`): A fazer → Em andamento → Aguardando cliente → Concluído. Mudam sozinhas pelo checklist.
+- Etapas do Kanban (`COLS`): A fazer → Em andamento → Aguardando cliente → Concluído. Mudam sozinhas pelo checklist
+  (`autoStatus`): se a próxima etapa é de aprovação do cliente (`cliente:true`), o card vai para Aguardando cliente
+  e esses dias **não contam como atraso** (`waitingClient`).
+- **Prazos por etapa** (proposta da Carol, nov/2026): cada etapa do modelo tem `resp` (dono), `alt` (segunda opção,
+  troca com ⇄), `d` (prazo em **dias úteis** a partir da data base: −5 = 5 dias antes, 0 = no dia, 1 = depois) e flags:
+  `cliente`/`aprov` (botões Aprovado / Pediu ajustes; ajustes criam "Ajustes · rodada N" + nova aprovação, dono em `ajusteResp`),
+  `link` (só conclui com esse link em Links, ex.: Drive) e `gera` (ao concluir, pergunta quantas peças e cria tarefas desse modelo).
+  A data base do modelo tem nome próprio (`templates.ancora`: Entrega, Dia da gravação, Início) e fica em `tasks.meta.base`;
+  a entrega final (`tasks.prazo`) é a data da última etapa. Datas mudadas à mão na etapa ficam fixas (`fixo`).
+- Gravação → Edição: decupagem concluída cria uma Edição por peça, herdando cliente, links e notas;
+  as tarefas se ligam por `meta.origem` (na Edição) e `meta.filhas` (na Gravação).
+- Avisos: sino no topo (Sua vez, Vence amanhã, Etapa sem dono para Carol e Pedro), calculado no navegador;
+  o "lido" fica no navegador de cada um. Sem Google Chat por decisão do Pedro (tudo dentro do Ops).
 - Equipe e funções: `TEAM` em `app.js`. Cada pessoa escolhe o próprio nome no primeiro acesso (`user_metadata.nome`).
 - Clientes ficam na tabela `clients` (id = slug). Contas de anúncio → cliente: `ACCOUNT_CLIENT` / `NAME_HINTS` em `scripts/torre.py`.
 - Visual = padrão LUZIAC dos painéis: grafite + magenta `#FB2576`, fonte Epilogue, escuro por padrão com

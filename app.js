@@ -27,6 +27,16 @@ const uid = () => Math.random().toString(36).slice(2,10);
 const clientName = id => S.clients.find(c=>c.id===id)?.name || "Interno LUZIAC";
 const person = n => TEAM.find(p=>p.n===n);
 const ddmm = iso => { if(!iso) return ""; const [,m,d]=iso.split("-"); return `${d}/${m}` };
+/* dias úteis (segunda a sexta): addBiz("2026-11-30",-5) = 5 dias úteis antes */
+const isoOf = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const addBiz = (iso,n) => { if(!iso) return ""; const d=new Date(iso+"T12:00:00"); let k=Math.abs(Math.round(Number(n)||0)); const s=n<0?-1:1;
+  while(k>0){ d.setDate(d.getDate()+s); const w=d.getDay(); if(w!==0&&w!==6) k-- } return isoOf(d) };
+const addDays = (iso,n) => { const d=new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return isoOf(d) };
+const dTag = d => d==null||d==="" ? "" : Number(d)===0 ? "D0" : Number(d)<0 ? `D${d}` : `D+${d}`;
+const tplByName = n => S.templates.find(t=>t.nome===n);
+const normTxt = s => String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+const hasLink = (links,label) => (links||[]).some(l=>l.url && (normTxt(l.rotulo).includes(normTxt(label)) || (normTxt(label)==="drive" && /drive\.google\.com/.test(l.url))));
+const lastDate = list => list.map(i=>i.prazo).filter(Boolean).sort().pop() || "";
 const av = (n,cls="") => `<span class="av ${cls} ${n?"":"none"}" title="${esc(n||"Sem responsável")}">${initials(n)}</span>`;
 
 /* checklist: a tarefa fica com quem tem a próxima etapa pendente */
@@ -35,14 +45,17 @@ const nextItem = t => items(t).find(i => !i.feito) || null;
 const holder = t => t.status==="feito" ? null : (nextItem(t)?.resp || t.responsavel || null);
 const progress = t => { const it=items(t); return {done:it.filter(i=>i.feito).length, total:it.length} };
 const dueOf = t => nextItem(t)?.prazo || t.prazo || "";
-const isLate = t => t.status!=="feito" && dueOf(t) && dueOf(t) < todayISO();
-const isToday = t => t.status!=="feito" && dueOf(t) === todayISO();
+/* aprovação com o cliente: os dias de espera não contam como atraso de ninguém */
+const waitingClient = t => t.status==="aguardando" || !!nextItem(t)?.cliente;
+const isLate = t => t.status!=="feito" && !waitingClient(t) && !!dueOf(t) && dueOf(t) < todayISO();
+const isToday = t => t.status!=="feito" && !waitingClient(t) && dueOf(t) === todayISO();
 /* tudo que envolve a pessoa e ainda está aberto: responsável da tarefa ou dono de alguma etapa pendente */
 const involves = (t,n) => t.status!=="feito" && (t.responsavel===n || items(t).some(i=>!i.feito && i.resp===n));
 
 const fromRow = r => ({id:r.id, titulo:r.titulo, responsavel:r.responsavel||"", cliente:r.cliente||"", status:r.status||"fazer",
   prazo:r.prazo||"", notas:r.notas||"", checklist:Array.isArray(r.checklist)?r.checklist:[], criadoEm:r.criado_em,
-  concluidoEm:r.concluido_em||"", atualizadoEm:r.atualizado_em||r.criado_em});
+  concluidoEm:r.concluido_em||"", atualizadoEm:r.atualizado_em||r.criado_em,
+  links:Array.isArray(r.links)?r.links:[], meta:r.meta&&typeof r.meta==="object"?r.meta:{}});
 
 /* ===== Modo claro/escuro (igual aos painéis) ===== */
 (function(){ const root=document.documentElement, btn=$("mode-switch");
@@ -68,7 +81,7 @@ function render(){
   document.querySelectorAll("[data-tab]").forEach(a=>{ if(!a.dataset.ic){ a.dataset.ic=1; a.insertAdjacentHTML("afterbegin",ic({quadro:"board",clientes:"building",equipe:"users",modelos:"copy",torre:"radar"}[a.dataset.tab])) } });
   const home=S.route.tab==="quadro";
   document.querySelector(".hero").hidden=!home;
-  renderHello(); renderForYou(); renderTorreBadge();
+  renderHello(); renderForYou(); renderTorreBadge(); renderBell();
   const r=S.route;
   $("view").innerHTML = r.tab==="clientes" ? (r.client?viewClient(r.client):viewClients())
     : r.tab==="equipe" ? (r.person?viewPerson(r.person):viewTeam())
@@ -116,7 +129,13 @@ function tcard(t, drag=true){
     ${p.total?`<span class="prog"><span class="bar"><i style="width:${p.done/p.total*100}%"></i></span>${p.done}/${p.total}</span>`:""}
     ${t.status==="feito"?`<span class="tmeta"><span class="chip done">Concluída${t.concluidoEm?` · ${ddmm(t.concluidoEm.slice(0,10))}`:""}</span></span>`
       :`<span class="with">${av(h,"sm")}<span>${h?`Com <b>${esc(h)}</b>`:"Sem responsável"}${n?` · ${esc(n.texto)}`:""}</span></span>`}
-    ${t.status!=="feito"&&(due||t.status==="aguardando")?`<span class="tmeta">${t.status==="aguardando"?`<span class="chip wait">Aguardando cliente</span>`:""}${due?`<span class="due ${dueCls}">${dueCls==="late"?"Atrasada · ":dueCls==="today"?"Hoje · ":""}${ddmm(due)}</span>`:""}</span>`:""}
+    ${t.status!=="feito"?(()=>{ const chips=[
+        t.status==="aguardando"?`<span class="chip wait">Aguardando cliente</span>`:"",
+        n&&!n.resp?`<span class="chip wait">Etapa sem dono</span>`:"",
+        n&&n.rodada>1?`<span class="chip">Rodada ${n.rodada}</span>`:"",
+        due?`<span class="due ${dueCls}">${dueCls==="late"?"Atrasada · ":dueCls==="today"?"Hoje · ":"até "}${ddmm(due)}</span>`:""].join("");
+      return chips?`<span class="tmeta">${chips}</span>`:"" })():""}
+    ${t.meta?.origem?`<span class="relchip">${ic("link")} da gravação</span>`:""}${(t.meta?.filhas||[]).length?`<span class="relchip">${ic("link")} ${t.meta.filhas.length} ${t.meta.filhas.length===1?"edição":"edições"}</span>`:""}
   </div>`;
 }
 
@@ -166,6 +185,8 @@ const ICON={
   board:'<rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="10" rx="1"/><rect x="17" y="4" width="4" height="13" rx="1"/>',
   building:'<path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 9h5a1 1 0 0 1 1 1v11M3 21h18M8 8h2M8 12h2M8 16h2"/>',
   users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'};
 const ic=(k,cls="")=>`<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
@@ -223,6 +244,19 @@ function viewTeam(){
   }).join("")}</div>`;
 }
 
+/* controle de uma etapa: checkbox, ou Aprovado / Pediu ajustes na aprovação do cliente */
+function stepControl(t,i,isNext,compact){
+  if(compact && isNext && !i.aprov) return `<label class="step-check next" data-stop><input type="checkbox" data-check="${esc(t.id)}|${esc(i.id)}">Concluir etapa</label>`;
+  if(isNext && i.aprov) return `${compact?"":`<span class="step-check next" data-stop>${esc(i.texto)}${i.prazo?` <span class="when">até ${ddmm(i.prazo)}</span>`:""}</span>`}
+    <span class="apv" data-stop><button type="button" class="btn ok" data-approve="${esc(t.id)}|${esc(i.id)}|1">Aprovado</button><button type="button" class="btn" data-approve="${esc(t.id)}|${esc(i.id)}|0">Pediu ajustes</button></span>`;
+  return `<label class="step-check ${isNext?"next":"later"}" data-stop><input type="checkbox" data-check="${esc(t.id)}|${esc(i.id)}" ${isNext?"":"disabled"}>${esc(i.texto)}${i.prazo?` <span class="when">até ${ddmm(i.prazo)}</span>`:""}${isNext?"":` <span class="when">· depois</span>`}</label>`;
+}
+function weekSteps(n){
+  const lim=addDays(todayISO(),7), out=[];
+  S.tasks.filter(t=>t.status!=="feito").forEach(t=>{ const nx=nextItem(t);
+    items(t).forEach(i=>{ if(i.resp===n && !i.feito && i.prazo && i.prazo<=lim) out.push({t,i,isNext:nx&&nx.id===i.id}) }) });
+  return out.sort((a,b)=>a.i.prazo.localeCompare(b.i.prazo));
+}
 function viewPerson(n){
   const p=person(n);
   if(!p) return `<a class="link-btn back" href="#equipe">← Equipe</a><p class="muted">Pessoa não encontrada.</p>`;
@@ -234,10 +268,7 @@ function viewPerson(n){
     byClient[cid].map(t=>{
       const h=holder(t), nx=nextItem(t);
       const steps=items(t).filter(i=>i.resp===n&&!i.feito);
-      const stepsHTML=steps.map(i=>{
-        const isNext=nx&&nx.id===i.id;
-        return `<label class="step-check ${isNext?"next":"later"}" data-stop><input type="checkbox" data-check="${esc(t.id)}|${esc(i.id)}" ${isNext?"":"disabled"}>${esc(i.texto)}${i.prazo?` <span class="when">até ${ddmm(i.prazo)}</span>`:""}${isNext?"":` <span class="when">· depois</span>`}</label>`;
-      }).join("") || `<span class="sub">Responsável pela tarefa</span>`;
+      const stepsHTML=steps.map(i=>stepControl(t,i,nx&&nx.id===i.id)).join("") || `<span class="sub">Responsável pela tarefa</span>`;
       const due=dueOf(t), dc=isLate(t)?"late":isToday(t)?"today":"";
       return `<div class="trow" data-task="${esc(t.id)}"><div><div class="tt">${esc(t.titulo)}</div><div class="sub">${COLS.find(c=>c[0]===t.status)?.[1]||""} · ${progress(t).done}/${progress(t).total} etapas${due?` · <span class="due ${dc}">${ddmm(due)}</span>`:""}</div></div>
         <div class="mysteps">${stepsHTML}</div>
@@ -246,13 +277,21 @@ function viewPerson(n){
   return `<a class="link-btn back" href="#equipe">← Equipe</a>
     <div class="page-head"><div class="who">${av(n,"lg")}<div><span class="label">${esc(p.role)}</span><h2 class="sec-title" style="font-size:32px">${esc(n)}</h2></div></div>
     <button class="btn primary" type="button" data-add='${esc(JSON.stringify({responsavel:n}))}'>+ tarefa para ${esc(n)}</button></div>
+    ${(()=>{ const wk=weekSteps(n); if(!wk.length) return "";
+      const t0=todayISO();
+      return `<div class="group week"><div class="group-h"><span class="gname">${n===S.me?"Minhas etapas da semana":"Etapas da semana"}</span><span class="gcount">${wk.length}</span></div><div class="rows">${
+        wk.map(({t,i,isNext})=>{ const h=holder(t), late=isNext&&!i.cliente&&i.prazo<t0, today=isNext&&!i.cliente&&i.prazo===t0;
+          return `<div class="trow wrow" data-task="${esc(t.id)}"><div><div class="tt">${esc(i.texto)}</div><div class="sub">${esc(clientName(t.cliente))} · ${esc(t.titulo)}</div></div>
+          <div class="mysteps">${isNext?stepControl(t,i,true,true):(()=>{ const nx=nextItem(t); return `<span class="sub">Antes: ${esc(nx?.texto||"etapa anterior")}${nx?.resp?` · ${esc(nx.resp===n?"você":nx.resp)}`:""}</span>` })()}</div>
+          <div class="with"><span class="due ${late?"late":today?"today":""}">${late?"Atrasada · ":today?"Hoje · ":"até "}${ddmm(i.prazo)}</span></div></div>` }).join("")}</div></div>` })()}
     ${rows||`<p class="muted">Nada aberto com ${esc(n)} agora.</p>`}`;
 }
 
 function viewTemplates(){
   return `<div class="sec-h"><div><h2 class="sec-title">Modelos de tarefa</h2><p class="muted" style="margin:4px 0 0">Ao criar uma tarefa a partir de um modelo, o checklist já vem pronto.</p></div><button class="btn" id="newTpl" type="button">+ modelo</button></div>
     <div class="grid">${S.templates.map(t=>`<button type="button" class="gcard" data-tpl="${esc(t.id)}"><span class="gn">${esc(t.nome)}</span>
-      <ol class="tpl-steps">${(t.itens||[]).map(i=>`<li>${esc(i.texto)}${i.resp?` <span>· ${esc(i.resp)}</span>`:""}</li>`).join("")}</ol></button>`).join("")||'<p class="muted">Nenhum modelo ainda.</p>'}</div>`;
+      <span class="gs">Prazos a partir de: ${esc(t.ancora||"Entrega")}</span>
+      <ol class="tpl-steps">${(t.itens||[]).map(i=>`<li>${esc(i.texto)} <span>· ${esc(i.resp||"quem?")}${i.alt?` ou ${esc(i.alt)}`:""}${i.d!=null&&i.d!==""?` · <b class="nw">${dTag(i.d)}</b>`:""}${i.cliente?" · cliente":""}${i.gera?` · cria ${esc(i.gera)}`:""}</span></li>`).join("")}</ol></button>`).join("")||'<p class="muted">Nenhum modelo ainda.</p>'}</div>`;
 }
 
 /* ===== Torre de controle ===== */
@@ -296,11 +335,12 @@ function bindView(){
 }
 document.addEventListener("click",e=>{
   if(e.target.closest("[data-close]")){ e.target.closest("dialog").close(); return }
+  const ap=e.target.closest("[data-approve]"); if(ap && !e.target.closest("dialog")){ const [tid,iid,ok]=ap.dataset.approve.split("|"); ap.disabled=true; approveItem(tid,iid,ok==="1"); return }
   if(e.target.closest("[data-stop]")) return;
   const add=e.target.closest("[data-add]"); if(add){ openTask(null, JSON.parse(add.dataset.add)); return }
   const tp=e.target.closest("[data-tpl]"); if(tp){ openTpl(S.templates.find(x=>x.id===tp.dataset.tpl)); return }
   const at=e.target.closest("[data-altask]"); if(at){ const a=S.alerts.find(x=>x.id===at.dataset.altask);
-    openTask(null,{cliente:a.cliente||"",titulo:a.titulo,notas:`Alerta da Torre de controle (${a.conta||""}):\n${a.detalhe||""}`,responsavel:"Pedro"}); return }
+    openTask(null,{cliente:a.cliente||"",titulo:a.titulo,notas:`Alerta da Torre de controle (${a.conta||""}):\n${a.detalhe||""}`,responsavel:"Pedro",modelo:"Ajuste de campanha",base:addBiz(todayISO(),1)}); return }
   const al=e.target.closest("[data-alseen]"); if(al){ markAlert(al.dataset.alseen, al.dataset.v==="1"); return }
   const tk=e.target.closest("[data-task]"); if(tk && !e.target.closest("dialog")){ openTask(S.tasks.find(t=>t.id===tk.dataset.task)); return }
 });
@@ -323,12 +363,13 @@ async function loadAll(){
   const [c,t,m,al,ts]=await Promise.all([
     S.sb.from("clients").select("id,name"),
     S.sb.from("tasks").select("*"),
-    S.sb.from("templates").select("*").order("nome"),
+    S.sb.from("templates").select("*"),
     S.sb.from("alertas").select("*").eq("ativo",true),
     S.sb.from("torre_status").select("*").eq("id",1)]);
   S.alerts=al&&!al.error?al.data:[]; S.torre=ts&&!ts.error?ts.data?.[0]:null;
   if(c.error||t.error){ $("sync").textContent="sem conexão com os dados"; return }
-  S.clients=c.data; S.tasks=t.data.map(fromRow); S.templates=m.error?[]:m.data;
+  S.clients=c.data; S.tasks=t.data.map(fromRow);
+  S.templates=m.error?[]:m.data.sort((a,b)=>(a.ordem??100)-(b.ordem??100)||a.nome.localeCompare(b.nome,"pt"));
   $("sync").textContent="sincronizado ao vivo"; render();
 }
 let reloadT=null;
@@ -345,18 +386,46 @@ async function markAlert(id,on){
   a.visto_por=on?(S.me||S.email):null; a.visto_em=on?new Date().toISOString():null; render();
   await S.sb.from("alertas").update({visto_por:a.visto_por,visto_em:a.visto_em}).eq("id",id);
 }
-/* etapa automática pelo checklist */
+/* etapa do quadro automática pelo checklist: aprovação do cliente vai sozinha para "Aguardando cliente" */
 function autoStatus(status, list){
   if(!list.length) return status;
-  const done=list.filter(i=>i.feito).length;
-  if(done===list.length) return "feito";
-  if(status==="feito") return "andamento";
-  if(done>0 && status==="fazer") return "andamento";
+  const nx=list.find(i=>!i.feito);
+  if(!nx) return "feito";
+  if(nx.cliente) return "aguardando";
+  if(status==="feito"||status==="aguardando") return "andamento";
+  if(list.some(i=>i.feito) && status==="fazer") return "andamento";
   return status;
 }
+/* grava a tarefa; devolve o id. Se o banco ainda não tiver as colunas novas (SQL 04), grava sem elas. */
 async function saveRow(id,row){
-  const r = id ? await S.sb.from("tasks").update(row).eq("id",id) : await S.sb.from("tasks").insert(row);
-  if(r.error) throw r.error;
+  const run=r=> id ? S.sb.from("tasks").update(r).eq("id",id) : S.sb.from("tasks").insert(r).select("id").single();
+  let res=await run(row);
+  if(res.error && /links|meta/.test(res.error.message||"")){ const {links,meta,...rest}=row; res=await run(rest) }
+  if(res.error) throw res.error;
+  return id || res.data?.id;
+}
+/* aprovação do cliente: "Aprovado" segue o fluxo; "Pediu ajustes" cria Ajustes + nova aprovação (rodada 2, 3…) */
+function applyApproval(list, iid, ok){
+  const out=list.map(i=>({...i})), ix=out.findIndex(i=>i.id===iid); if(ix<0) return out;
+  const it=out[ix], now=new Date().toISOString();
+  out[ix]={...it, feito:true, feitoEm:now, resultado:ok?"aprovado":"ajustes"};
+  if(!ok){
+    const r=(it.rodada||1)+1, base=it.texto.replace(/ · rodada \d+$/,""), t0=todayISO();
+    const who=it.ajusteResp || out.slice(0,ix).filter(i=>i.resp && !i.cliente)[0]?.resp || "";
+    out.splice(ix+1,0,
+      {id:uid(), texto:`Ajustes · rodada ${r}`, resp:who, prazo:addBiz(t0,1), fixo:true, feito:false, ajuste:true},
+      {id:uid(), texto:`${base} · rodada ${r}`, resp:it.resp||"", alt:it.alt||"", prazo:addBiz(t0,2), fixo:true, feito:false,
+       cliente:true, aprov:true, ajusteResp:it.ajusteResp||"", rodada:r});
+  }
+  return out;
+}
+async function approveItem(tid,iid,ok){
+  const t=S.tasks.find(x=>x.id===tid); if(!t) return;
+  const list=applyApproval(items(t),iid,ok), status=autoStatus(t.status,list);
+  const concl=status==="feito"?(t.concluidoEm||new Date().toISOString()):"";
+  const meta={...t.meta, rodadas:Math.max(t.meta?.rodadas||1, ...list.map(i=>i.rodada||1))};
+  Object.assign(t,{checklist:list,status,concluidoEm:concl,meta}); render();
+  try{ await saveRow(tid,{checklist:list,status,concluido_em:concl||null,prazo:lastDate(list)||t.prazo||null,meta}) }catch(_){ loadAll() }
 }
 async function setStatus(id,status){
   const t=S.tasks.find(x=>x.id===id); if(!t||t.status===status) return;
@@ -365,56 +434,116 @@ async function setStatus(id,status){
 }
 async function toggleItem(tid,iid,on){
   const t=S.tasks.find(x=>x.id===tid); if(!t) return;
+  const it=items(t).find(i=>i.id===iid);
+  /* "sem pasta, sem check": etapa que pede link só conclui com o link preenchido */
+  if(on && it?.link && !hasLink(t.links,it.link)){ render(); openTask(t); taskErr(`Para concluir "${it.texto}", coloque o link do ${it.link} em Links e salve.`); return }
   const list=items(t).map(i=>i.id===iid?{...i,feito:on,feitoEm:on?new Date().toISOString():""}:i);
   const status=autoStatus(t.status,list);
   const concl=status==="feito"?(t.concluidoEm||new Date().toISOString()):"";
   Object.assign(t,{checklist:list,status,concluidoEm:concl}); render();
-  try{ await saveRow(tid,{checklist:list,status,concluido_em:concl||null}) }catch(_){ loadAll() }
+  try{ await saveRow(tid,{checklist:list,status,concluido_em:concl||null}) }catch(_){ loadAll(); return }
+  if(on && it?.gera) openPecas(tid,it.gera);
 }
 
 /* ===== Modal de tarefa ===== */
+function taskErr(msg){ $("tErr").hidden=!msg; $("tErr").textContent=msg||"" }
+function setAnchor(label){ $("tPrazoLbl").textContent=label||"Entrega" }
+const usesBase = () => S.editItems.some(i=>typeof i.d==="number");
+/* recalcula os prazos das etapas a partir da data base (as que foram mudadas à mão ficam como estão) */
+function recalcDates(){
+  const base=S.editMeta.base; if(!base) return;
+  S.editItems.forEach(i=>{ if(typeof i.d==="number" && !i.fixo) i.prazo=addBiz(base,i.d) });
+}
+function applyTemplate(m, base){
+  const keep=S.editItems.filter(i=>(i.texto||"").trim());
+  S.editMeta={...S.editMeta, modelo:m.nome, ancora:m.ancora||"Entrega"};
+  if(base) S.editMeta.base=base;
+  else if(!S.editMeta.base && $("tPrazo").value) S.editMeta.base=$("tPrazo").value;
+  else if(!S.editMeta.base && (m.ancora||"")==="Início") S.editMeta.base=todayISO();
+  S.editItems=keep.concat((m.itens||[]).map(i=>({id:uid(), texto:i.texto, resp:i.resp||"", alt:i.alt||"",
+    d:(i.d===""||i.d==null)?null:Number(i.d), cliente:!!i.cliente, aprov:!!i.aprov, ajusteResp:i.ajusteResp||"",
+    link:i.link||"", gera:i.gera||"", prazo:"", feito:false})));
+  recalcDates(); setAnchor(S.editMeta.ancora); $("tPrazo").value=S.editMeta.base||"";
+  if(!$("tTitulo").value.trim()) $("tTitulo").value=m.nome+" · ";
+  drawItems();
+}
+function drawRel(t){
+  const el=$("tRel"), parts=[], m=t?.meta||{};
+  const link=id=>{ const x=S.tasks.find(k=>k.id===id); return x?`<button type="button" class="link-btn" data-open="${esc(id)}">${esc(x.titulo)}</button>`:"" };
+  if(m.origem) parts.push(`${ic("link")} Parte da gravação: ${link(m.origem)||"(removida)"}`);
+  if((m.filhas||[]).length) parts.push(`${ic("link")} Edições: ${m.filhas.map(link).filter(Boolean).join(" · ")}`);
+  el.innerHTML=parts.join("<br>"); el.hidden=!parts.length;
+}
+function drawLinks(){
+  $("tLinks").innerHTML=S.editLinks.map((l,ix)=>`<li data-lx="${ix}">
+    <input type="text" data-lf="rotulo" value="${esc(l.rotulo)}" placeholder="Drive" list="rotulos" maxlength="40" aria-label="Nome do link">
+    <input type="url" data-lf="url" value="${esc(l.url)}" placeholder="https://" aria-label="Endereço">
+    <a class="lk-open" href="${/^https?:\/\//.test(l.url||"")?esc(l.url):"#"}" target="_blank" rel="noopener" aria-label="Abrir" ${/^https?:\/\//.test(l.url||"")?"":"hidden"}>↗</a>
+    <span class="mini"><button type="button" data-lrm aria-label="Remover">×</button></span></li>`).join("")
+    + `<datalist id="rotulos"><option value="Drive"><option value="Roteiro"><option value="Arte"><option value="Canva"><option value="Landing page"></datalist>`;
+}
 function openTask(t, preset={}){
   S.editTask=t?t.id:null;
   S.editItems=t?items(t).map(i=>({...i})):[];
+  S.editLinks=t?(t.links||[]).map(l=>({...l})):[];
+  S.editMeta=t?{...(t.meta||{})}:{};
   $("dTaskTitle").textContent=t?"Tarefa":"Nova tarefa";
   $("tTpl").innerHTML=`<option value="">${S.templates.length?"Usar um modelo…":"Nenhum modelo criado ainda"}</option>`+S.templates.map(m=>`<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join("");
   $("tTitulo").value=t?.titulo||preset.titulo||"";
   $("tCliente").innerHTML=clientOptions(t?.cliente??preset.cliente??(S.fClient||""),false);
   $("tResp").innerHTML=teamOptions(t?.responsavel??preset.responsavel??"");
-  $("tPrazo").value=t?.prazo||"";
+  $("tPrazo").value=S.editMeta.base||t?.prazo||"";
+  setAnchor(S.editMeta.ancora);
   $("tStatus").innerHTML=COLS.map(([k,l])=>`<option value="${k}" ${k===(t?.status||preset.status||"fazer")?"selected":""}>${l}</option>`).join("");
   $("tNotas").value=t?.notas||preset.notas||"";
-  $("tDel").hidden=!t; $("tConfirm").hidden=true; $("tErr").hidden=true;
-  drawItems();
+  $("tDel").hidden=!t; $("tConfirm").hidden=true; taskErr("");
+  drawItems(); drawLinks(); drawRel(t);
+  if(!t && preset.modelo){ const m=tplByName(preset.modelo); if(m) applyTemplate(m, preset.base) }
   $("dTask").showModal();
   if(!t) setTimeout(()=>$("tTitulo").focus(),30);
 }
 function drawItems(){
   const nx=S.editItems.find(i=>!i.feito);
-  $("tItems").innerHTML=S.editItems.map((i,ix)=>`<li class="${i.feito?"done":""} ${nx&&nx.id===i.id?"cur":""}" data-ix="${ix}">
-    <input type="checkbox" data-f="feito" ${i.feito?"checked":""} aria-label="Concluída">
+  $("tItems").innerHTML=S.editItems.map((i,ix)=>{ const cur=nx&&nx.id===i.id;
+    return `<li class="${i.feito?"done":""} ${cur?"cur":""} ${i.cliente?"cli":""}" data-ix="${ix}">
+    ${cur&&i.aprov?`<span class="num" title="Aprovação do cliente">${ic("users")}</span>`:`<input type="checkbox" data-f="feito" ${i.feito?"checked":""} aria-label="Concluída">`}
     <input type="text" class="txt" data-f="texto" value="${esc(i.texto)}" placeholder="Etapa" maxlength="120" aria-label="Etapa">
     <select data-f="resp" aria-label="Responsável pela etapa">${teamOptions(i.resp||"","Quem?")}</select>
     <input type="date" data-f="prazo" value="${esc(i.prazo||"")}" aria-label="Prazo da etapa">
-    <span class="mini"><button type="button" data-mv="-1" aria-label="Subir">↑</button><button type="button" data-mv="1" aria-label="Descer">↓</button><button type="button" data-rm aria-label="Remover">×</button></span></li>`).join("")
+    <span class="mini">${i.alt?`<button type="button" data-swap title="Trocar para ${esc(i.alt)}" aria-label="Trocar para ${esc(i.alt)}">⇄</button>`:""}<button type="button" data-mv="-1" aria-label="Subir">↑</button><button type="button" data-mv="1" aria-label="Descer">↓</button><button type="button" data-rm aria-label="Remover">×</button></span>
+    ${cur&&i.aprov?`<span class="apv"><span class="muted">${i.rodada>1?`Rodada ${i.rodada} · `:""}O cliente respondeu?</span><button type="button" class="btn ok" data-apv="1">Aprovado</button><button type="button" class="btn" data-apv="0">Pediu ajustes</button></span>`:""}
+    ${i.link&&!i.feito?`<span class="needlink ${hasLink(S.editLinks,i.link)?"ok":""}">${ic("link")} Precisa do link do ${esc(i.link)} para concluir</span>`:""}
+    ${i.gera&&!i.feito?`<span class="needlink">${ic("copy")} Ao concluir, cria as tarefas de ${esc(i.gera)}</span>`:""}</li>` }).join("")
     || `<li style="display:block" class="muted">Nenhuma etapa ainda. Escolha um modelo acima ou adicione abaixo.</li>`;
 }
-function itemsEditor(listEl, getArr, redraw){
+function itemsEditor(listEl, getArr, redraw, canCheck){
   listEl.addEventListener("input",e=>{ const li=e.target.closest("li[data-ix]"); if(!li) return; const it=getArr()[+li.dataset.ix], f=e.target.dataset.f; if(!f) return;
-    if(f==="feito"){ it.feito=e.target.checked; it.feitoEm=it.feito?new Date().toISOString():""; redraw() } else it[f]=e.target.value });
-  listEl.addEventListener("change",e=>{ if(e.target.dataset.f==="feito") return; const li=e.target.closest("li[data-ix]"); if(li){ const f=e.target.dataset.f; if(f) getArr()[+li.dataset.ix][f]=e.target.value } });
+    if(f==="feito"){ if(e.target.checked && canCheck && !canCheck(it)){ e.target.checked=false; return }
+      it.feito=e.target.checked; it.feitoEm=it.feito?new Date().toISOString():""; redraw() }
+    else if(e.target.type==="checkbox") it[f]=e.target.checked;
+    else { it[f]=e.target.value; if(f==="prazo") it.fixo=true } });
+  listEl.addEventListener("change",e=>{ if(e.target.type==="checkbox") return; const li=e.target.closest("li[data-ix]"); if(li){ const f=e.target.dataset.f; if(f){ getArr()[+li.dataset.ix][f]=e.target.value; if(f==="prazo") getArr()[+li.dataset.ix].fixo=true } } });
   listEl.addEventListener("click",e=>{ const li=e.target.closest("li[data-ix]"); if(!li) return; const ix=+li.dataset.ix, arr=getArr();
     if(e.target.closest("[data-rm]")){ arr.splice(ix,1); redraw() }
     const mv=e.target.closest("[data-mv]"); if(mv){ const j=ix+ +mv.dataset.mv; if(j>=0&&j<arr.length){ [arr[ix],arr[j]]=[arr[j],arr[ix]]; redraw() } } });
 }
-itemsEditor($("tItems"),()=>S.editItems,drawItems);
+itemsEditor($("tItems"),()=>S.editItems,drawItems,it=>{
+  if(it.link && !hasLink(S.editLinks,it.link)){ taskErr(`Para concluir "${it.texto}", coloque o link do ${it.link} em Links.`); return false }
+  taskErr(""); return true });
+$("tItems").addEventListener("click",e=>{ const li=e.target.closest("li[data-ix]"); if(!li) return; const ix=+li.dataset.ix;
+  if(e.target.closest("[data-swap]")){ const it=S.editItems[ix]; [it.resp,it.alt]=[it.alt,it.resp]; drawItems() }
+  const a=e.target.closest("[data-apv]"); if(a){ S.editItems=applyApproval(S.editItems,S.editItems[ix].id,a.dataset.apv==="1"); drawItems() } });
+$("tPrazo").addEventListener("input",e=>{ if(usesBase()){ S.editMeta.base=e.target.value; recalcDates(); drawItems() } });
+/* links */
+$("tAddLink").onclick=()=>{ S.editLinks.push({rotulo:"",url:""}); drawLinks(); $("tLinks").querySelector("li:last-child input")?.focus() };
+/* enquanto digita, só atualiza os dados (sem redesenhar a lista, para não perder o campo em uso) */
+$("tLinks").addEventListener("input",e=>{ const li=e.target.closest("li[data-lx]"); if(!li||!e.target.dataset.lf) return; const l=S.editLinks[+li.dataset.lx]; l[e.target.dataset.lf]=e.target.value.trim();
+  const a=li.querySelector(".lk-open"), ok=/^https?:\/\//.test(l.url||""); a.hidden=!ok; a.href=ok?l.url:"#"; drawItems() });
+$("tLinks").addEventListener("click",e=>{ const li=e.target.closest("li[data-lx]"); if(li && e.target.closest("[data-lrm]")){ S.editLinks.splice(+li.dataset.lx,1); drawLinks(); drawItems() } });
+$("tRel").addEventListener("click",e=>{ const b=e.target.closest("[data-open]"); if(b){ $("dTask").close(); openTask(S.tasks.find(t=>t.id===b.dataset.open)) } });
 $("tAddItem").onclick=()=>{ S.editItems.push({id:uid(),texto:"",resp:"",prazo:"",feito:false}); drawItems(); $("tItems").querySelector("li:last-child .txt")?.focus() };
-/* modelo: preenche o checklist (se já houver etapas, as do modelo entram no fim) */
-$("tTpl").onchange=e=>{ const m=S.templates.find(x=>x.id===e.target.value); if(!m) return;
-  const keep=S.editItems.filter(i=>(i.texto||"").trim());
-  S.editItems=keep.concat((m.itens||[]).map(i=>({id:uid(),texto:i.texto,resp:i.resp||"",prazo:"",feito:false})));
-  if(!$("tTitulo").value.trim()) $("tTitulo").value=m.nome+" · ";
-  e.target.value=""; drawItems() };
+/* modelo: preenche o checklist com dono e prazo (se já houver etapas, as do modelo entram no fim) */
+$("tTpl").onchange=e=>{ const m=S.templates.find(x=>x.id===e.target.value); if(!m) return; applyTemplate(m); e.target.value="" };
 $("fTask").onsubmit=async e=>{
   e.preventDefault();
   const prev=S.editTask?S.tasks.find(t=>t.id===S.editTask):null;
@@ -422,20 +551,90 @@ $("fTask").onsubmit=async e=>{
   let status=$("tStatus").value;
   if(!prev || status===prev.status) status=autoStatus(status,list);
   const concl=status==="feito"?(prev?.status==="feito"&&prev.concluidoEm?prev.concluidoEm:new Date().toISOString()):"";
-  const row={titulo:$("tTitulo").value.trim(),cliente:$("tCliente").value||null,responsavel:$("tResp").value||null,prazo:$("tPrazo").value||null,
-    status,notas:$("tNotas").value.trim()||null,checklist:list,concluido_em:concl||null};
+  /* com modelo: o campo de data é a data base e a entrega final é a última etapa */
+  const field=$("tPrazo").value||"", meta={...S.editMeta};
+  if(list.some(i=>typeof i.d==="number")) meta.base=field||meta.base||""; else { delete meta.base; delete meta.ancora }
+  const prazo=(meta.base?lastDate(list):"")||field||lastDate(list)||null;
+  meta.rodadas=Math.max(meta.rodadas||1,...list.map(i=>i.rodada||1));
+  const links=S.editLinks.filter(l=>l.url).map(l=>({rotulo:l.rotulo||"Link",url:l.url}));
+  const row={titulo:$("tTitulo").value.trim(),cliente:$("tCliente").value||null,responsavel:$("tResp").value||null,prazo,
+    status,notas:$("tNotas").value.trim()||null,checklist:list,concluido_em:concl||null,links,meta};
   if(!row.titulo) return;
-  try{ await saveRow(prev?.id,row); $("dTask").close(); loadAll() }
-  catch(err){ $("tErr").hidden=false; $("tErr").textContent="Não deu para salvar. Confira a conexão e tente de novo." }
+  const prevDone=new Set(items(prev||{}).filter(i=>i.feito).map(i=>i.id));
+  const gera=list.find(i=>i.gera && i.feito && !prevDone.has(i.id));
+  try{ const id=await saveRow(prev?.id,row); $("dTask").close(); await loadAll(); if(gera && id) openPecas(id,gera.gera) }
+  catch(err){ taskErr("Não deu para salvar. Confira a conexão e tente de novo.") }
 };
 $("tDel").onclick=()=>{ $("tConfirm").hidden=false };
 $("tDelNo").onclick=()=>{ $("tConfirm").hidden=true };
-$("tDelYes").onclick=async()=>{ const r=await S.sb.from("tasks").delete().eq("id",S.editTask); if(r.error){ $("tErr").hidden=false; $("tErr").textContent="Não deu para excluir agora."; return } $("dTask").close(); loadAll() };
+$("tDelYes").onclick=async()=>{ const r=await S.sb.from("tasks").delete().eq("id",S.editTask); if(r.error){ taskErr("Não deu para excluir agora."); return } $("dTask").close(); loadAll() };
+
+/* ===== Gravação → Edição: ao concluir a decupagem, cria uma Edição por peça ===== */
+function openPecas(gid, modelo){
+  const g=S.tasks.find(t=>t.id===gid); if(!g) return;
+  S.pecas={gid, modelo};
+  $("pecasInfo").textContent=`"${g.titulo}" foi decupada. Cada peça vira uma tarefa de ${modelo}, já com cliente, links, responsáveis e prazos.`;
+  $("pecasTxt").value="Reels"; $("pecasErr").hidden=true; $("dPecas").showModal();
+}
+$("fPecas").onsubmit=async e=>{
+  e.preventDefault();
+  const g=S.tasks.find(t=>t.id===S.pecas?.gid), m=tplByName(S.pecas?.modelo);
+  const nomes=$("pecasTxt").value.split("\n").map(x=>x.trim()).filter(Boolean);
+  const err=msg=>{ $("pecasErr").hidden=false; $("pecasErr").textContent=msg };
+  if(!g) return err("Não encontrei a gravação.");
+  if(!m) return err(`O modelo "${S.pecas.modelo}" não existe. Crie em Modelos e tente de novo.`);
+  if(!nomes.length) return err("Escreva pelo menos uma peça.");
+  const base=todayISO(), nome=g.titulo.replace(/^grava[cç][aã]o\s*[·\-–:]?\s*/i,"").trim()||g.titulo;
+  const rows=nomes.map(peca=>{ const its=(m.itens||[]).map(i=>({id:uid(), texto:i.texto, resp:i.resp||"", alt:i.alt||"",
+      d:(i.d===""||i.d==null)?null:Number(i.d), cliente:!!i.cliente, aprov:!!i.aprov, ajusteResp:i.ajusteResp||"", link:i.link||"", gera:i.gera||"",
+      prazo:(i.d===""||i.d==null)?"":addBiz(base,i.d), feito:false}));
+    return {titulo:`${m.nome} · ${peca} · ${nome}`, cliente:g.cliente||null, responsavel:g.responsavel||null, status:"fazer",
+      prazo:lastDate(its)||null, notas:g.notas||null, checklist:its, links:g.links||[],
+      meta:{modelo:m.nome, ancora:m.ancora||"Início", base, origem:g.id}} });
+  const r=await S.sb.from("tasks").insert(rows).select("id");
+  if(r.error) return err("Não deu para criar agora. Confira se o arquivo 04 do banco foi rodado.");
+  const filhas=[...(g.meta?.filhas||[]), ...r.data.map(x=>x.id)];
+  await S.sb.from("tasks").update({meta:{...(g.meta||{}), filhas}}).eq("id",g.id);
+  $("dPecas").close(); loadAll();
+};
+
+/* ===== Sino de avisos: sua vez, vence amanhã, etapa sem dono ===== */
+const BASE_TITLE=document.title;
+function bellItems(){
+  if(!S.me) return [];
+  const out=[], amanha=addBiz(todayISO(),1), coord=S.me==="Carol"||S.me==="Pedro";
+  S.tasks.filter(t=>t.status!=="feito").forEach(t=>{
+    const list=items(t), n=nextItem(t); if(!n) return;
+    const prev=list[list.indexOf(n)-1];
+    if(n.resp===S.me){
+      out.push({id:`vez:${t.id}:${n.id}`, k:"Sua vez", cls:"new", t, txt:`${n.texto}${n.prazo?` · até ${ddmm(n.prazo)}`:""}`, when:prev?.feitoEm||t.criadoEm||""});
+      if(n.prazo===amanha && !n.cliente) out.push({id:`amanha:${t.id}:${n.id}:${n.prazo}`, k:"Vence amanhã", cls:"today", t, txt:n.texto, when:todayISO()});
+    }
+    if(!n.resp && coord) out.push({id:`semdono:${t.id}:${n.id}`, k:"Etapa sem dono", cls:"late", t, txt:n.texto, when:prev?.feitoEm||t.criadoEm||""});
+  });
+  return out.sort((a,b)=>(b.when||"").localeCompare(a.when||""));
+}
+const bellKey=()=>"ops-bell-"+slug(S.me||"");
+function bellRead(){ try{ return new Set(JSON.parse(localStorage.getItem(bellKey())||"[]")) }catch(_){ return new Set() } }
+function renderBell(){
+  const list=bellItems(), read=bellRead(), n=list.filter(x=>!read.has(x.id)).length;
+  $("bellN").hidden=!n; $("bellN").textContent=n>9?"9+":n;
+  document.title=n?`(${n}) ${BASE_TITLE}`:BASE_TITLE;
+}
+$("bellBtn").onclick=()=>{
+  const list=bellItems(), read=bellRead();
+  $("bellList").innerHTML=list.length?list.map(x=>`<li><button type="button" class="bell-it ${x.cls} ${read.has(x.id)?"":"unread"}" data-bell="${esc(x.t.id)}">
+      <span class="k">${x.k}</span><span class="t">${esc(x.t.titulo)}</span><span class="s">${esc(clientName(x.t.cliente))} · ${esc(x.txt)}</span></button></li>`).join("")
+    : `<li class="muted">Nenhum aviso por enquanto.</li>`;
+  try{ localStorage.setItem(bellKey(), JSON.stringify(list.map(x=>x.id).concat([...read]).slice(0,600))) }catch(_){}
+  $("dBell").showModal(); renderBell();
+};
+$("bellList").addEventListener("click",e=>{ const b=e.target.closest("[data-bell]"); if(b){ $("dBell").close(); openTask(S.tasks.find(t=>t.id===b.dataset.bell)) } });
 
 /* ===== Modelos ===== */
 function openTpl(m){
-  S.editTpl=m?m.id:null; S.tplItems=m?(m.itens||[]).map(i=>({...i})):[{texto:"",resp:""}];
-  $("dTplTitle").textContent=m?"Editar modelo":"Novo modelo"; $("mNome").value=m?.nome||"";
+  S.editTpl=m?m.id:null; S.tplItems=m?(m.itens||[]).map(i=>({...i})):[{texto:"",resp:"",d:0}];
+  $("dTplTitle").textContent=m?"Editar modelo":"Novo modelo"; $("mNome").value=m?.nome||""; $("mAncora").value=m?.ancora||"Entrega";
   $("mDel").hidden=!m; $("mConfirm").hidden=true; drawTpl(); $("dTpl").showModal();
 }
 function drawTpl(){
@@ -443,15 +642,20 @@ function drawTpl(){
   $("mItems").innerHTML=S.tplItems.map((i,ix)=>`<li data-ix="${ix}"><span class="num">${ix+1}</span>
     <input type="text" data-f="texto" value="${esc(i.texto)}" placeholder="Etapa" maxlength="120" aria-label="Etapa">
     <select data-f="resp" aria-label="Responsável padrão">${teamOptions(i.resp||"","Definir na tarefa")}</select>
+    <input type="number" class="dnum" data-f="d" value="${i.d==null?"":esc(i.d)}" step="1" min="-60" max="60" placeholder="D" title="Prazo em dias úteis a partir da data base" aria-label="Prazo em dias úteis">
+    <label class="clitog" title="Aprovação do cliente"><input type="checkbox" data-f="cliente" ${i.cliente?"checked":""}>cliente</label>
     <span class="mini"><button type="button" data-mv="-1" aria-label="Subir">↑</button><button type="button" data-mv="1" aria-label="Descer">↓</button><button type="button" data-rm aria-label="Remover">×</button></span></li>`).join("");
 }
 itemsEditor($("mItems"),()=>S.tplItems,drawTpl);
-$("mAddItem").onclick=()=>{ S.tplItems.push({texto:"",resp:""}); drawTpl(); $("mItems").querySelector("li:last-child input")?.focus() };
+$("mAddItem").onclick=()=>{ S.tplItems.push({texto:"",resp:"",d:0}); drawTpl(); $("mItems").querySelector("li:last-child input")?.focus() };
 $("fTpl").onsubmit=async e=>{
   e.preventDefault();
-  const row={nome:$("mNome").value.trim(),itens:S.tplItems.filter(i=>i.texto.trim()).map(i=>({texto:i.texto.trim(),resp:i.resp||""}))};
+  const row={nome:$("mNome").value.trim(), ancora:$("mAncora").value.trim()||"Entrega",
+    itens:S.tplItems.filter(i=>(i.texto||"").trim()).map(i=>({...i, texto:i.texto.trim(), resp:i.resp||"",
+      d:(i.d===""||i.d==null||isNaN(Number(i.d)))?null:Number(i.d), cliente:!!i.cliente, aprov:!!i.cliente}))};
   if(!row.nome) return;
-  const r=S.editTpl?await S.sb.from("templates").update(row).eq("id",S.editTpl):await S.sb.from("templates").insert(row);
+  let r=S.editTpl?await S.sb.from("templates").update(row).eq("id",S.editTpl):await S.sb.from("templates").insert(row);
+  if(r.error && /ancora/.test(r.error.message||"")){ delete row.ancora; r=S.editTpl?await S.sb.from("templates").update(row).eq("id",S.editTpl):await S.sb.from("templates").insert(row) }
   if(!r.error){ $("dTpl").close(); loadAll() }
 };
 $("mDel").onclick=()=>{ $("mConfirm").hidden=false };
@@ -558,9 +762,18 @@ $("fLogin").onsubmit=async e=>{
 (async()=>{
   const cfg=window.OPS_CONFIG||{};
   if(!cfg.supabaseUrl||!cfg.supabaseAnonKey||!window.supabase){ $("login").hidden=false; $("lErr").hidden=false; $("lErr").textContent="Sistema ainda não configurado."; return }
-  S.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
-  const {data}=await S.sb.auth.getSession();
-  let started=false;
-  if(data.session){ started=true; start(data.session) } else { $("login").hidden=false; BG.start() }
-  S.sb.auth.onAuthStateChange((_ev,session)=>{ if(session&&!started){ started=true; start(session) } });
+  /* sessão guardada no navegador (vale para todas as abas) e renovada sozinha */
+  S.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey,
+    {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storage:window.localStorage}});
+  let started=false, shown=false;
+  const showLogin=()=>{ if(started||shown) return; shown=true; $("login").hidden=false; BG.start() };
+  /* espera o Supabase ler/renovar a sessão salva (INITIAL_SESSION) antes de decidir mostrar o login */
+  S.sb.auth.onAuthStateChange((ev,session)=>{
+    setTimeout(()=>{
+      if(session && !started){ started=true; start(session) }
+      else if(!session && ev==="INITIAL_SESSION") showLogin();
+      else if(ev==="SIGNED_OUT" && started) location.reload();
+    },0);
+  });
+  setTimeout(async()=>{ if(started||shown) return; const {data}=await S.sb.auth.getSession(); if(data.session){ if(!started){ started=true; start(data.session) } } else showLogin() },4000);
 })();
