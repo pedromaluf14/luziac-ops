@@ -35,10 +35,9 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
   as tarefas se ligam por `meta.origem` (na Edição) e `meta.filhas` (na Gravação).
 - Avisos: sino no topo (Sua vez, Vence amanhã, Etapa sem dono para Carol e Pedro), calculado no navegador;
   o "lido" fica no navegador de cada um. Sem Google Chat por decisão do Pedro (tudo dentro do Ops).
-- Senhas: "Trocar minha senha" no menu do nome (`updateUser`) e "Esqueci minha senha" no login
-  (`resetPasswordForEmail`, volta para o próprio Ops com `type=recovery` e abre "Crie sua senha nova").
-  O e-mail de recuperação só chega de verdade com **SMTP próprio** configurado no Supabase (o padrão do plano grátis
-  só entrega para membros da equipe do projeto, 2 por hora). Alternativa manual: `update auth.users set encrypted_password = crypt(...)` no SQL Editor.
+- Senhas: só interno, por decisão do Pedro. Cada um troca a própria em "Trocar minha senha" (menu do nome, `updateUser`).
+  Quem esqueceu fala com o Pedro ou a Carol, que redefinem no SQL Editor:
+  `update auth.users set encrypted_password = crypt('nova', gen_salt('bf')) where email = '...';`. Sem recuperação por e-mail.
 - Equipe e funções: `TEAM` em `app.js`. Cada pessoa escolhe o próprio nome no primeiro acesso (`user_metadata.nome`).
 - Clientes ficam na tabela `clients` (id = slug). Contas de anúncio → cliente: `ACCOUNT_CLIENT` / `NAME_HINTS` em `scripts/torre.py`.
 - Visual = padrão LUZIAC dos painéis: grafite + magenta `#FB2576`, fonte Epilogue, escuro por padrão com

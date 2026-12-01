@@ -679,19 +679,14 @@ $("whoGrid").onclick=async e=>{ const b=e.target.closest("[data-who]"); if(!b) r
 $("dWho").addEventListener("cancel",e=>e.preventDefault());
 $("meBtn").onclick=()=>{ $("dMeTitle").textContent=S.me||"Sua conta"; $("dMeEmail").textContent=S.email; $("dMe").showModal() };
 $("changeWho").onclick=()=>{ $("dMe").close(); askWho() };
-$("changePass").onclick=()=>{ $("dMe").close(); openPass(false) };
+$("changePass").onclick=()=>{ $("dMe").close(); openPass() };
 
 /* ===== Senha: trocar a própria e "esqueci minha senha" ===== */
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(()=>{ t.hidden=true },4000) }
-function openPass(recovery){
-  S.recovery=!!recovery;
-  $("dPassTitle").textContent=recovery?"Crie sua senha nova":"Trocar minha senha";
-  $("pInfo").textContent=recovery?"Você entrou pelo link do e-mail. Escolha a senha nova (pelo menos 8 caracteres) para continuar.":"Use pelo menos 8 caracteres.";
-  $("pX").hidden=$("pCancel").hidden=!!recovery;
+function openPass(){
   $("pNew").value=$("pNew2").value=""; $("pErr").hidden=true; $("pBtn").disabled=false;
   $("dPass").showModal(); setTimeout(()=>$("pNew").focus(),30);
 }
-$("dPass").addEventListener("cancel",e=>{ if(S.recovery) e.preventDefault() });
 $("fPass").onsubmit=async e=>{
   e.preventDefault();
   const a=$("pNew").value, b=$("pNew2").value, err=m=>{ $("pErr").hidden=false; $("pErr").textContent=m; $("pBtn").disabled=false };
@@ -704,20 +699,7 @@ $("fPass").onsubmit=async e=>{
     if(/weak|short|characters/i.test(m)) return err("Senha fraca. Use mais caracteres, misturando letras e números.");
     if(/reauth|recent/i.test(m)) return err("Por segurança, saia, entre de novo e troque a senha logo em seguida.");
     return err("Não deu para trocar agora. Tente de novo em instantes.") }
-  const wasRecovery=S.recovery; S.recovery=false; $("dPass").close(); toast("Senha trocada.");
-  if(wasRecovery && !S.me) askWho();
-};
-const lMsg=(kind,m)=>{ $("lErr").hidden=kind!=="err"; $("lOk").hidden=kind!=="ok"; $(kind==="err"?"lErr":"lOk").textContent=m||"" };
-$("forgot").onclick=async()=>{
-  const email=$("lEmail").value.trim();
-  if(!email||!/@/.test(email)){ lMsg("err","Digite seu e-mail no campo acima e clique de novo em Esqueci minha senha."); $("lEmail").focus(); return }
-  $("forgot").disabled=true;
-  const {error}=await S.sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
-  $("forgot").disabled=false;
-  if(!error) return lMsg("ok","Se esse e-mail estiver cadastrado, chega um link em alguns minutos. Confira também o spam.");
-  const m=error.message||"";
-  if(/rate|limit|seconds/i.test(m)) return lMsg("err","Muitos pedidos seguidos. Espere alguns minutos e tente de novo.");
-  lMsg("err","Não deu para enviar o e-mail agora. Peça para o Pedro ou a Carol redefinirem sua senha.");
+  $("dPass").close(); toast("Senha trocada.");
 };
 $("logout").onclick=async()=>{ await S.sb.auth.signOut(); location.hash=""; location.reload() };
 $("newTask").onclick=()=>openTask(null, S.route.client?{cliente:S.route.client}:S.route.person?{responsavel:S.route.person}:{});
@@ -788,7 +770,7 @@ function start(session){
   BG.stop(); $("login").hidden=true; $("app").hidden=false;
   S.email=session.user.email||"";
   S.me=person(session.user.user_metadata?.nome)?.n||null;
-  S.route=parseRoute(); render(); loadAll().then(()=>{ if(S.recovery) openPass(true); else if(!S.me) askWho() }); subscribe();
+  S.route=parseRoute(); render(); loadAll().then(()=>{ if(!S.me) askWho() }); subscribe();
   window.addEventListener("beforeunload",markSeen);
   document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="hidden") markSeen() });
 }
@@ -803,21 +785,14 @@ $("fLogin").onsubmit=async e=>{
   const cfg=window.OPS_CONFIG||{};
   if(!cfg.supabaseUrl||!cfg.supabaseAnonKey||!window.supabase){ $("login").hidden=false; $("lErr").hidden=false; $("lErr").textContent="Sistema ainda não configurado."; return }
   /* sessão guardada no navegador (vale para todas as abas) e renovada sozinha */
-  /* link do e-mail de "esqueci minha senha" chega com #...type=recovery (ou com erro, se expirou) */
-  const hp=new URLSearchParams(location.hash.slice(1));
-  S.recovery=hp.get("type")==="recovery";
-  const linkErr=hp.get("error_code")||hp.get("error");
-  if(linkErr) history.replaceState(null,"",location.pathname+location.search+"#quadro");
   S.sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseAnonKey,
-    {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true, flowType:"implicit", storage:window.localStorage}});
+    {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storage:window.localStorage}});
   let started=false, shown=false;
-  const showLogin=()=>{ if(started||shown) return; shown=true; $("login").hidden=false; BG.start();
-    if(linkErr) lMsg("err","Esse link expirou ou já foi usado. Digite seu e-mail e clique em Esqueci minha senha para receber outro.") };
+  const showLogin=()=>{ if(started||shown) return; shown=true; $("login").hidden=false; BG.start() };
   /* espera o Supabase ler/renovar a sessão salva (INITIAL_SESSION) antes de decidir mostrar o login */
   S.sb.auth.onAuthStateChange((ev,session)=>{
     setTimeout(()=>{
-      if(ev==="PASSWORD_RECOVERY"){ S.recovery=true; if(started && !$("dPass").open) openPass(true) }
-      if(session && !started){ started=true; if(S.recovery && /access_token/.test(location.hash)) history.replaceState(null,"",location.pathname+location.search+"#quadro"); start(session) }
+      if(session && !started){ started=true; start(session) }
       else if(!session && ev==="INITIAL_SESSION") showLogin();
       else if(ev==="SIGNED_OUT" && started) location.reload();
     },0);
