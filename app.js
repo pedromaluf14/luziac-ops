@@ -159,8 +159,9 @@ function boardHTML(list, addPreset={}){
   }).join("")}</div></div>`;
 }
 
+const activeClients = () => S.clients.filter(c=>!c.arquivado);
 function clientOptions(sel, withAll){
-  const o=[...S.clients].sort((a,b)=>a.name.localeCompare(b.name,"pt")).map(c=>`<option value="${esc(c.id)}" ${c.id===sel?"selected":""}>${esc(c.name)}</option>`).join("");
+  const o=S.clients.filter(c=>!c.arquivado||c.id===sel).sort((a,b)=>a.name.localeCompare(b.name,"pt")).map(c=>`<option value="${esc(c.id)}" ${c.id===sel?"selected":""}>${esc(c.name)}</option>`).join("");
   return (withAll?`<option value="">Todos os clientes</option>`:`<option value="">Interno LUZIAC</option>`)+o;
 }
 const teamOptions=(sel,empty="Sem responsável")=>`<option value="">${empty}</option>`+TEAM.map(p=>`<option ${p.n===sel?"selected":""}>${p.n}</option>`).join("");
@@ -205,7 +206,8 @@ const monoTxt=name=>{ const w=String(name).normalize("NFD").replace(/[\u0300-\u0
 const mono=name=>`<span class="mono">${esc(monoTxt(name))}</span>`;
 function viewClients(){
   const q=(S.cq||"").trim().toLowerCase();
-  const all=[...S.clients].sort((a,b)=>a.name.localeCompare(b.name,"pt")).filter(c=>!q||c.name.toLowerCase().includes(q));
+  const all=activeClients().sort((a,b)=>a.name.localeCompare(b.name,"pt")).filter(c=>!q||c.name.toLowerCase().includes(q));
+  const arq=S.clients.filter(c=>c.arquivado).sort((a,b)=>a.name.localeCompare(b.name,"pt"));
   const rows=all.map(c=>({c,st:clientStats(c.id)}));
   const active=rows.filter(r=>r.st.open.length||r.st.alerts)
     .sort((a,b)=>(b.st.urgent-a.st.urgent)||(b.st.late-a.st.late)||(b.st.alerts-a.st.alerts)||(b.st.open.length-a.st.open.length));
@@ -220,7 +222,8 @@ function viewClients(){
       <button class="btn" id="newClient" type="button">${ic("plus")} Cliente</button></div></div>
     ${cards?`<div class="cgrid">${cards}</div>`:""}
     ${quiet.length?`<div class="quiet"><span class="label">Sem tarefas abertas</span><div class="qlist">${quiet.map(({c})=>`<a class="qchip" href="#cliente-${esc(c.id)}">${mono(c.name)}${esc(c.name)}</a>`).join("")}</div></div>`:""}
-    ${!all.length?`<p class="muted">Nenhum cliente encontrado.</p>`:""}`;
+    ${!all.length?`<p class="muted">Nenhum cliente encontrado.</p>`:""}
+    ${arq.length?`<div class="quiet" style="margin-top:22px"><span class="label">Arquivados · saíram da LUZIAC</span><div class="qlist">${arq.map(c=>`<a class="qchip arq" href="#cliente-${esc(c.id)}">${mono(c.name)}${esc(c.name)}</a>`).join("")}</div></div>`:""}`;
 }
 
 function viewClient(id){
@@ -228,9 +231,15 @@ function viewClient(id){
   if(!c) return `<a class="link-btn back" href="#clientes">← Clientes</a><p class="muted">Cliente não encontrado.</p>`;
   const list=S.tasks.filter(t=>t.cliente===id);
   const al=S.alerts.filter(a=>a.ativo&&a.cliente===id&&!a.visto_por);
+  const contas=(S.contas||[]).filter(x=>x.cliente===id);
   return `<a class="link-btn back" href="#clientes">← Clientes</a>
+    ${c.arquivado?`<div class="banner arq-banner">${ic("copy")} <span><b>Cliente arquivado.</b> Não aparece nas listas nem ao criar tarefas. As tarefas antigas continuam aqui.</span><button class="btn" type="button" id="cliReativar">Reativar cliente</button></div>`:""}
     <div class="page-head"><div class="who">${mono(c.name).replace('class="mono"','class="mono lg"')}<div><span class="label">Cliente</span><h2 class="sec-title" style="font-size:32px">${esc(c.name)}</h2></div></div>
-    <button class="btn primary" type="button" data-add='${esc(JSON.stringify({cliente:id}))}'>+ tarefa para ${esc(c.name)}</button></div>
+    <div class="sec-actions">${c.arquivado?"":`<button class="btn ghost danger-soft" type="button" id="cliRemover">Remover cliente</button>`}
+    <button class="btn primary" type="button" data-add='${esc(JSON.stringify({cliente:id}))}'>+ tarefa para ${esc(c.name)}</button></div></div>
+    <div class="confirm" id="cliConfirm" hidden><span><b>Remover ${esc(c.name)}?</b> Ele sai das listas e dos seletores. As tarefas antigas continuam com o nome dele, e dá para reativar depois.</span>
+      <button class="btn danger" type="button" id="cliRemoverSim">Remover</button><button class="btn ghost" type="button" id="cliRemoverNao">Cancelar</button></div>
+    ${contas.length?`<div class="group"><div class="group-h"><span class="gname">${ic("radar")} Campanhas</span></div><div class="hgrid">${contas.map(healthCard).join("")}</div></div>`:""}
     ${al.length?`<div class="group"><div class="group-h"><span class="gname u">${ic("radar")} Torre de controle</span><span class="gcount">${al.length}</span></div><div class="alerts">${al.map(alertCard).join("")}</div></div>`:""}
     ${boardHTML(list,{cliente:id})}`;
 }
@@ -311,6 +320,81 @@ function alertCard(a){
       <button class="btn" type="button" data-altask="${esc(a.id)}">Criar tarefa</button>
       ${a.visto_por?`<button class="btn ghost" type="button" data-alseen="${esc(a.id)}" data-v="0">Desfazer</button>`:`<button class="btn ghost" type="button" data-alseen="${esc(a.id)}" data-v="1">Marcar como visto</button>`}</div></div>`;
 }
+const brl = v => "R$ "+Number(v||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const brl0 = v => "R$ "+Number(v||0).toLocaleString("pt-BR",{maximumFractionDigits:0});
+const nfmt = v => Number(v||0).toLocaleString("pt-BR",{maximumFractionDigits:0});
+const dec1 = v => Number(v).toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1});
+const SAUDE = {urgente:["Urgente","bad"], atencao:["Atenção","warn"], ok:["Saudável","good"], parada:["Parada","none"]};
+const SAUDE_ORD = {urgente:0, atencao:1, ok:2, parada:3};
+/* variação contra a semana anterior; "melhor" diz se subir é bom (leads) ou ruim (CPL) */
+function delta(now, before, melhor){
+  if(!before || !isFinite(now/before)) return `<span class="dl">sem comparação</span>`;
+  const v=now/before-1, up=v>0, flat=Math.abs(v)<0.05, good=flat?null:(melhor==="sobe"?up:!up);
+  return `<span class="dl ${good===null?"":good?"good":"bad"}">${flat?"→":up?"↑":"↓"} ${Math.abs(v*100).toFixed(0)}%<small> vs semana anterior</small></span>`;
+}
+const contaNome = c => c.cliente ? clientName(c.cliente) : (c.conta || "Conta sem cliente");
+function spark(c){
+  const s=c.serie||[], max=Math.max(1,...s.map(x=>x.l||0)), W=s.length*10, H=40;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${c.plataforma==="google"?"Conversões":"Leads"} por dia nos últimos 14 dias">
+    ${s.map((x,i)=>{ const h=x.l?Math.max(3,(x.l/max)*(H-4)):1.5;
+      return `<rect x="${i*10+1}" y="${H-h}" width="8" height="${h}" rx="1.5" class="${i<7?"prev":"cur"}"><title>${ddmm(x.d)}: ${nfmt(x.l)} ${c.plataforma==="google"?"conversões":"leads"} · ${brl(x.g)}</title></rect>` }).join("")}
+  </svg>`;
+}
+function healthCard(c){
+  const [lbl,cls]=SAUDE[c.saude]||SAUDE.ok, cpl=c.leads_7d?c.gasto_7d/c.leads_7d:null, cplA=c.leads_ant?c.gasto_ant/c.leads_ant:null;
+  const unid=c.plataforma==="google"?"conversões":"leads", cplLbl=c.plataforma==="google"?"Custo por conversão":"CPL";
+  const href=c.cliente?`#cliente-${esc(c.cliente)}`:"#torre";
+  return `<a class="hcard ${cls}" href="${href}">
+    <span class="hc-top"><span class="hc-name">${esc(contaNome(c))}</span><span class="st ${cls}">${lbl}</span></span>
+    <span class="hc-sub">${c.plataforma==="google"?"Google Ads":"Meta"}${c.cliente&&c.conta?` · ${esc(c.conta)}`:""}</span>
+    <span class="hc-main"><span><small>${cplLbl} · 7 dias</small><b>${cpl==null?"—":brl(cpl)}</b>${cpl!=null&&cplA!=null?delta(cpl,cplA,"desce"):""}</span></span>
+    <span class="hc-row"><span><b>${nfmt(c.leads_7d)}</b> ${unid} ${delta(c.leads_7d,c.leads_ant,"sobe")}</span><span><b>${brl0(c.gasto_7d)}</b> investidos</span></span>
+    ${spark(c)}
+    <span class="hc-leg"><i class="prev"></i>semana anterior <i class="cur"></i>últimos 7 dias</span>
+  </a>`;
+}
+function verbaChart(contas){
+  const lim=contas.filter(c=>c.dias_verba!=null && c.saude!=="parada").sort((a,b)=>a.dias_verba-b.dias_verba);
+  const semLimite=contas.filter(c=>c.plataforma==="meta" && c.dias_verba==null && c.saude!=="parada").length;
+  if(!lim.length) return `<p class="muted">Nenhuma conta do Meta com limite de gastos definido${semLimite?` (${semLimite} sem limite)`:""}.</p>`;
+  const MAX=15, t0=todayISO();
+  const rows=lim.map(c=>{ const d=c.dias_verba, cls=d<2?"bad":d<5?"warn":"good", w=Math.max(1.5,Math.min(d,MAX)/MAX*100);
+    const fim=addDays(t0,Math.floor(d)), txt=d<1?"acaba hoje":`${dec1(d)} dias`;
+    return `<div class="vrow" title="${esc(contaNome(c))}: saldo de ${brl(c.saldo)} no limite de gastos, gastando ${brl(c.ritmo_dia)} por dia">
+      <span class="vname"><b>${esc(contaNome(c))}</b><small>${esc(c.conta||"")}</small></span>
+      <span class="vtrack"><i class="vbar ${cls}" style="width:${w}%"></i><i class="vmark" style="left:${2/MAX*100}%"></i><i class="vmark" style="left:${5/MAX*100}%"></i></span>
+      <span class="vval"><b class="${cls}">${d>MAX?`${MAX}+ dias`:txt}</b><small>${d<1?"":`até ~${ddmm(fim)} · `}${brl0(c.saldo)} restantes</small></span></div>` }).join("");
+  return `<div class="vchart">${rows}
+    <div class="vscale"><span></span><span class="vticks"><i style="left:0">0</i><i style="left:${2/MAX*100}%">2 dias</i><i style="left:${5/MAX*100}%">5 dias</i><i style="left:100%">${MAX}+</i></span><span></span></div></div>
+    ${semLimite?`<p class="muted vnote">${semLimite} ${semLimite===1?"conta do Meta não tem":"contas do Meta não têm"} limite de gastos definido, então não dá para prever quando acaba.</p>`:""}`;
+}
+function torreVisual(){
+  if(!S.contasOk) return `<div class="banner">Para ver os gráficos de verba e saúde das campanhas, falta rodar o arquivo <b>06-torre-visual.sql</b> no Supabase.</div>`;
+  const contas=S.contas||[];
+  if(!contas.length) return `<div class="banner">Os gráficos aparecem depois da próxima verificação (de hora em hora).</div>`;
+  const ativas=contas.filter(c=>c.saude!=="parada");
+  const sum=(k,l=ativas)=>l.reduce((a,c)=>a+Number(c[k]||0),0);
+  const meta=contas.filter(c=>c.plataforma==="meta");
+  const g7=sum("gasto_7d"), gA=sum("gasto_ant"), l7=sum("leads_7d",meta), lA=sum("leads_ant",meta), g7m=sum("gasto_7d",meta), gAm=sum("gasto_ant",meta);
+  const cpl=l7?g7m/l7:null, cplA=lA?gAm/lA:null;
+  const cnt=k=>contas.filter(c=>c.saude===k).length, tot=contas.length;
+  const seg=["urgente","atencao","ok","parada"].map(k=>({k,n:cnt(k)})).filter(x=>x.n);
+  const ord=[...contas].sort((a,b)=>SAUDE_ORD[a.saude]-SAUDE_ORD[b.saude]||contaNome(a).localeCompare(contaNome(b),"pt"));
+  return `<div class="kpis">
+      <div class="kpi"><small>Investido · 7 dias</small><b>${brl0(g7)}</b>${delta(g7,gA,"neutro").replace(' good','').replace(' bad','')}</div>
+      <div class="kpi"><small>Leads do Meta · 7 dias</small><b>${nfmt(l7)}</b>${delta(l7,lA,"sobe")}</div>
+      <div class="kpi"><small>CPL médio do Meta · 7 dias</small><b>${cpl==null?"—":brl(cpl)}</b>${cpl!=null?delta(cpl,cplA,"desce"):""}</div>
+      <div class="kpi"><small>Saúde das contas</small><b>${cnt("ok")} <span class="of">de ${tot} saudáveis</span></b>
+        <span class="stack" role="img" aria-label="${seg.map(x=>`${x.n} ${SAUDE[x.k][0].toLowerCase()}`).join(", ")}">${seg.map(x=>`<i class="${SAUDE[x.k][1]}" style="flex:${x.n}" title="${x.n} ${SAUDE[x.k][0]}"></i>`).join("")}</span>
+        <span class="stack-leg">${seg.map(x=>`<span><i class="${SAUDE[x.k][1]}"></i>${x.n} ${SAUDE[x.k][0].toLowerCase()}</span>`).join("")}</span></div>
+    </div>
+    <div class="tgrid">
+      <div class="card"><div class="card-h"><h3>${ic("clock")} Quanto tempo a verba aguenta</h3><small class="muted">no ritmo dos últimos 7 dias</small></div>${verbaChart(contas)}</div>
+    </div>
+    <div class="group"><div class="group-h"><span class="gname">Saúde das campanhas</span><span class="gcount">${tot} contas · clique para ver o cliente</span></div>
+      <div class="hgrid">${ord.map(healthCard).join("")}</div></div>
+    <div class="group-h" style="margin-top:6px"><span class="gname">Alertas</span></div>`;
+}
 function viewTorre(){
   const act=S.alerts.filter(a=>a.ativo), vis=act.filter(a=>S.showSeen||!a.visto_por);
   const urg=vis.filter(a=>a.nivel==="urgente"), att=vis.filter(a=>a.nivel!=="urgente");
@@ -320,9 +404,18 @@ function viewTorre(){
       <p class="muted" style="margin:4px 0 0">Verificado ${st?.ultima_execucao?ago(st.ultima_execucao):"ainda não"}${st?.contas?` · ${st.contas} contas`:""} · atualiza sozinha de hora em hora</p>
       ${st?.erro?`<p class="err" style="margin-top:6px">Última verificação teve problema: ${esc(st.erro)}</p>`:""}</div>
     <div class="nums torre-nums"><div class="${urg.length?"bad":""}"><b>${act.filter(a=>a.nivel==="urgente"&&!a.visto_por).length}</b><small>urgentes</small></div><div class="warn"><b>${act.filter(a=>a.nivel!=="urgente"&&!a.visto_por).length}</b><small>atenção</small></div><div><b>${seen}</b><small>vistos</small></div></div></div>
+    ${torreVisual()}
     <label class="step-check" style="margin-bottom:14px"><input type="checkbox" id="showSeen" ${S.showSeen?"checked":""}>Mostrar alertas já vistos</label>
     ${group("Urgente",urg,"u")}${group("Atenção",att,"w")}
     ${vis.length?"":`<div class="card torre-ok"><b>Nenhum alerta${S.showSeen?"":" novo"}.</b><span class="muted">${st?.ultima_execucao?"As contas estão dentro do esperado.":"A primeira verificação ainda não rodou."}</span></div>`}`;
+}
+
+async function archiveClient(id,on){
+  const r=await S.sb.from("clients").update({arquivado:on}).eq("id",id);
+  if(r.error){ toast(/arquivado/.test(r.error.message||"")?"Falta rodar o arquivo 06 no Supabase para remover clientes.":"Não deu para salvar agora. Tente de novo."); return }
+  const c=S.clients.find(x=>x.id===id); if(c) c.arquivado=on;
+  toast(on?`${c?.name||"Cliente"} removido. Dá para reativar em Clientes → Arquivados.`:`${c?.name||"Cliente"} reativado.`);
+  if(on) location.hash="#clientes"; else render();
 }
 
 /* ===== Eventos da área principal ===== */
@@ -333,6 +426,10 @@ function bindView(){
   const cl=$("clear"); if(cl) cl.onclick=()=>{ S.fClient=""; S.fWho=""; S.q=""; render() };
   const nc=$("newClient"); if(nc) nc.onclick=()=>{ $("cNome").value=""; $("dClient").showModal() };
   const nt=$("newTpl"); if(nt) nt.onclick=()=>openTpl(null);
+  const cr=$("cliRemover"); if(cr) cr.onclick=()=>{ $("cliConfirm").hidden=false };
+  const crn=$("cliRemoverNao"); if(crn) crn.onclick=()=>{ $("cliConfirm").hidden=true };
+  const crs=$("cliRemoverSim"); if(crs) crs.onclick=()=>archiveClient(S.route.client,true);
+  const cra=$("cliReativar"); if(cra) cra.onclick=()=>archiveClient(S.route.client,false);
   const cq=$("cq"); if(cq) cq.oninput=e=>{ S.cq=e.target.value; const pos=e.target.selectionStart; render(); const n=$("cq"); n.focus(); try{n.setSelectionRange(pos,pos)}catch(_){} };
   const ss=$("showSeen"); if(ss) ss.onchange=e=>{ S.showSeen=e.target.checked; render() };
 }
@@ -363,13 +460,14 @@ document.addEventListener("drop",e=>{ const col=e.target.closest?.(".col"); if(!
 
 /* ===== Dados ===== */
 async function loadAll(){
-  const [c,t,m,al,ts]=await Promise.all([
-    S.sb.from("clients").select("id,name"),
+  const [c,t,m,al,tc,ts]=await Promise.all([
+    S.sb.from("clients").select("*"),
     S.sb.from("tasks").select("*"),
     S.sb.from("templates").select("*"),
     S.sb.from("alertas").select("*").eq("ativo",true),
+    S.sb.from("torre_contas").select("*"),
     S.sb.from("torre_status").select("*").eq("id",1)]);
-  S.alerts=al&&!al.error?al.data:[]; S.torre=ts&&!ts.error?ts.data?.[0]:null;
+  S.alerts=al&&!al.error?al.data:[]; S.contasOk=!!tc&&!tc.error; S.contas=S.contasOk?tc.data:[]; S.torre=ts&&!ts.error?ts.data?.[0]:null;
   if(c.error||t.error){ $("sync").textContent="sem conexão com os dados"; return }
   S.clients=c.data; S.tasks=t.data.map(fromRow);
   S.templates=m.error?[]:m.data.sort((a,b)=>(a.ordem??100)-(b.ordem??100)||a.nome.localeCompare(b.nome,"pt"));
@@ -382,7 +480,8 @@ function subscribe(){
     .on("postgres_changes",{event:"*",schema:"public",table:"tasks"},reloadSoon)
     .on("postgres_changes",{event:"*",schema:"public",table:"clients"},reloadSoon)
     .on("postgres_changes",{event:"*",schema:"public",table:"templates"},reloadSoon)
-    .on("postgres_changes",{event:"*",schema:"public",table:"alertas"},reloadSoon).subscribe();
+    .on("postgres_changes",{event:"*",schema:"public",table:"alertas"},reloadSoon)
+    .on("postgres_changes",{event:"*",schema:"public",table:"torre_contas"},reloadSoon).subscribe();
 }
 async function markAlert(id,on){
   const a=S.alerts.find(x=>x.id===id); if(!a) return;

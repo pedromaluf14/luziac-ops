@@ -238,6 +238,41 @@ def google_alerts(rows, d):
     return out
 
 
+def account_rows(rows, d, plataforma, lead_key, accounts=None):
+    """Números de cada conta para os gráficos: 7 dias, 7 anteriores, série de 14 dias e fôlego de verba."""
+    last7 = {d(i) for i in range(1, 8)}
+    prev7 = {d(i) for i in range(8, 15)}
+    days = [d(i) for i in range(14, 0, -1)]
+    acc = defaultdict(lambda: {"name": "", "s7": 0.0, "l7": 0.0, "sp": 0.0, "lp": 0.0, "by": defaultdict(lambda: [0.0, 0.0])})
+    for r in rows:
+        aid = str(r.get("account_id") or r.get("account_name") or "")
+        if not aid:
+            continue
+        a = acc[aid]
+        a["name"] = r.get("account_name") or a["name"]
+        day, s, l = r.get("date"), n(r.get("spend")), n(r.get(lead_key))
+        a["by"][day][0] += s; a["by"][day][1] += l
+        if day in last7:
+            a["s7"] += s; a["l7"] += l
+        elif day in prev7:
+            a["sp"] += s; a["lp"] += l
+    out = []
+    for aid, a in acc.items():
+        if a["s7"] == 0 and a["sp"] == 0:
+            continue  # conta sem nenhum gasto em 14 dias: fora dos gráficos
+        ritmo = a["s7"] / 7
+        saldo = dias = None
+        info = (accounts or {}).get(aid)
+        if info and info["cap"] > 0:
+            saldo = max(info["cap"] - info["spent"], 0)
+            dias = round(saldo / ritmo, 1) if ritmo > 0 else None
+        out.append({"id": f"{plataforma}:{aid}", "aid": aid, "cliente": client_for(aid, a["name"]), "conta": a["name"], "plataforma": plataforma,
+                    "gasto_7d": round(a["s7"], 2), "leads_7d": a["l7"], "gasto_ant": round(a["sp"], 2), "leads_ant": a["lp"],
+                    "ritmo_dia": round(ritmo, 2), "saldo": None if saldo is None else round(saldo, 2), "dias_verba": dias,
+                    "serie": [{"d": x, "g": round(a["by"][x][0], 2), "l": a["by"][x][1]} for x in days]})
+    return out
+
+
 def main():
     wkey, skey = os.environ.get("WINDSOR_API_KEY"), os.environ.get("SUPABASE_SERVICE_KEY")
     if not wkey or not skey:
@@ -246,22 +281,24 @@ def main():
     today = datetime.now(TZ).date()
     d = lambda i: (today - timedelta(days=i)).isoformat()
 
-    alerts, ok_platforms, errors, n_accounts = [], set(), [], 0
+    alerts, ok_platforms, errors, n_accounts, contas = [], set(), [], 0, []
     try:
         rows = windsor(wkey, "facebook", ["date", "account_id", "account_name", "campaign", "adset_name", "spend", LEAD_FIELD], d(14), d(1))
         acc_rows = windsor(wkey, "facebook", ["account_id", "account_name", "spend_cap", "amount_spent", "account_balance"], d(0), d(0))
         accounts = {str(r.get("account_id") or r.get("account_name")): {"cap": n(r.get("spend_cap")) / 100, "spent": n(r.get("amount_spent")) / 100, "balance": n(r.get("account_balance")) / 100} for r in acc_rows}
         if rows:
             alerts += meta_alerts(rows, accounts, d)
+            contas += account_rows(rows, d, "meta", LEAD_FIELD, accounts)
             ok_platforms.add("meta")
             n_accounts += len({str(r.get("account_id") or r.get("account_name")) for r in rows})
         print(f"Meta: {len(rows)} linhas, {len(accounts)} contas com limite")
     except Exception as e:
         errors.append(str(e)); print("ERRO Meta:", e, file=sys.stderr)
     try:
-        g = windsor(wkey, "google_ads", ["date", "account_id", "account_name", "campaign", "spend", "conversions"], d(9), d(1))
+        g = windsor(wkey, "google_ads", ["date", "account_id", "account_name", "campaign", "spend", "conversions"], d(14), d(1))
         if g:
             alerts += google_alerts(g, d)
+            contas += account_rows(g, d, "google", "conversions")
             ok_platforms.add("google")
             n_accounts += len({str(r.get("account_id") or r.get("account_name")) for r in g})
         print(f"Google: {len(g)} linhas")
@@ -293,6 +330,25 @@ def main():
     for i in range(0, len(gone), 50):
         ids = ",".join(f'"{x}"' for x in gone[i:i + 50])
         sb(skey, "PATCH", f"alertas?id=in.({urllib.parse.quote(ids)})", {"ativo": False, "resolvido_em": now}, "return=minimal")
+    # números por conta (gráficos). Saúde = pior alerta ativo da conta; sem gasto nos últimos 7 dias = parada.
+    try:
+        nivel = {}
+        for a in alerts:
+            key = f"{a['plataforma']}:{a['id'].split(':')[1]}"
+            if nivel.get(key) != "urgente":
+                nivel[key] = "urgente" if a["nivel"] == "urgente" else "atencao"
+        for c in contas:
+            c["saude"] = "parada" if c["gasto_7d"] == 0 else nivel.get(c["id"], "ok")
+            c["atualizado_em"] = now
+            c.pop("aid", None)
+        if contas:
+            sb(skey, "POST", "torre_contas?on_conflict=id", contas, "resolution=merge-duplicates,return=minimal")
+        for plat in ok_platforms:
+            keep = ",".join(f'"{c["id"]}"' for c in contas if c["plataforma"] == plat) or '""'
+            sb(skey, "DELETE", f"torre_contas?plataforma=eq.{plat}&id=not.in.({urllib.parse.quote(keep)})", None, "return=minimal")
+        print(f"{len(contas)} contas nos gráficos")
+    except Exception as e:  # tabela ainda não criada (SQL 06) não pode derrubar os alertas
+        errors.append(f"gráficos: {e}"[:200]); print("ERRO gráficos:", e, file=sys.stderr)
     sb(skey, "PATCH", "torre_status?id=eq.1", {"ultima_execucao": now, "contas": n_accounts, "erro": "; ".join(errors)[:500] or None}, "return=minimal")
     print(f"{len(alerts)} alertas ativos ({len(fresh)} novos), {len(gone)} resolvidos")
     if not ok_platforms:

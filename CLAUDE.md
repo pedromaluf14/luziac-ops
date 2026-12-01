@@ -14,6 +14,9 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
   Avise a pessoa que ela precisa rodar o arquivo; o Claude não acessa o Supabase daqui.
 - **Torre de controle**: `scripts/torre.py`, rodando de hora em hora em `.github/workflows/torre.yml`.
   Busca Meta Ads e Google Ads no Windsor.ai e grava na tabela `alertas` com a secret key.
+  Também grava `torre_contas` (uma linha por conta: gasto/leads 7d e 7d anteriores, série de 14 dias, saldo,
+  dias de verba e saúde = pior alerta ativo da conta, ou "parada" sem gasto), que alimenta os gráficos da Torre
+  (KPIs, "Quanto tempo a verba aguenta", cards de saúde com minigráfico) e o bloco "Campanhas" na página do cliente.
   Secrets do repositório: `WINDSOR_API_KEY`, `SUPABASE_SERVICE_KEY`. **Nunca** peça essas chaves no chat
   nem as coloque no código.
 
@@ -45,7 +48,9 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
   Quem esqueceu fala com o Pedro ou a Carol, que redefinem no SQL Editor:
   `update auth.users set encrypted_password = crypt('nova', gen_salt('bf')) where email = '...';`. Sem recuperação por e-mail.
 - Equipe e funções: `TEAM` em `app.js`. Cada pessoa escolhe o próprio nome no primeiro acesso (`user_metadata.nome`).
-- Clientes ficam na tabela `clients` (id = slug). Contas de anúncio → cliente: `ACCOUNT_CLIENT` / `NAME_HINTS` em `scripts/torre.py`.
+- Clientes ficam na tabela `clients` (id = slug). "Remover cliente" (página do cliente) **arquiva** (`clients.arquivado`),
+  não apaga: some das listas e do seletor, mas as tarefas antigas mantêm o nome; reativa em Clientes → Arquivados.
+  Nunca apagar cliente de verdade pela tela. Contas de anúncio → cliente: `ACCOUNT_CLIENT` / `NAME_HINTS` em `scripts/torre.py`.
 - Visual = padrão LUZIAC dos painéis: grafite + magenta `#FB2576`, fonte Epilogue, escuro por padrão com
   interruptor de modo claro. Logos em `assets/`. Funciona no celular (~390px) sem rolagem horizontal.
 
