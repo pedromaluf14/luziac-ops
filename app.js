@@ -74,6 +74,8 @@ function parseRoute(){
   return {tab:"quadro"};
 }
 window.addEventListener("hashchange",()=>{ S.route=parseRoute(); render(); window.scrollTo({top:0}) });
+/* logo "Ops." volta para o início, mesmo quando já está no Quadro (limpa filtros e sobe a página) */
+document.querySelector(".brand").addEventListener("click",()=>{ if((location.hash||"#quadro")==="#quadro"){ S.fClient=""; S.fWho=""; S.q=""; S.route=parseRoute(); render(); window.scrollTo({top:0,behavior:"smooth"}) } });
 
 /* ===== Render ===== */
 function render(){
