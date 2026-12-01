@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="style.css?v=202611191607">
+<link rel="stylesheet" href="style.css?v=202612011102">
 </head>
 <body>
 <div class="sky" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="dots"></div></div>
@@ -23,7 +23,9 @@
     <label class="f"><span>E-mail</span><input id="lEmail" type="email" autocomplete="username" required></label>
     <label class="f"><span>Senha</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary" type="submit" id="lBtn">Entrar</button>
+    <button type="button" class="link-btn forgot" id="forgot">Esqueci minha senha</button>
     <p class="err" id="lErr" hidden></p>
+    <p class="ok-msg" id="lOk" hidden></p>
   </form>
 </main>
 
@@ -146,9 +148,22 @@
   <form class="m" method="dialog">
     <div class="m-head"><h3 id="dMeTitle">Sua conta</h3><button type="button" class="x" data-close aria-label="Fechar">×</button></div>
     <p class="muted" id="dMeEmail"></p>
-    <div class="m-foot"><button class="btn ghost" type="button" id="changeWho">Trocar meu nome</button><span class="sp"></span><button class="btn" type="button" id="logout">Sair</button></div>
+    <div class="m-foot"><button class="btn ghost" type="button" id="changeWho">Trocar meu nome</button><button class="btn ghost" type="button" id="changePass">Trocar minha senha</button><span class="sp"></span><button class="btn" type="button" id="logout">Sair</button></div>
   </form>
 </dialog>
+
+<!-- senha -->
+<dialog id="dPass" class="modal sm">
+  <form id="fPass" class="m">
+    <div class="m-head"><h3 id="dPassTitle">Trocar minha senha</h3><button type="button" class="x" data-close id="pX" aria-label="Fechar">×</button></div>
+    <p class="muted" id="pInfo" style="margin:0">Use pelo menos 8 caracteres.</p>
+    <label class="f"><span>Senha nova</span><input id="pNew" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="f"><span>Repita a senha nova</span><input id="pNew2" type="password" autocomplete="new-password" minlength="8" required></label>
+    <p class="err" id="pErr" hidden></p>
+    <div class="m-foot"><span class="sp"></span><button class="btn ghost" type="button" data-close id="pCancel">Cancelar</button><button class="btn primary" type="submit" id="pBtn">Salvar senha</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <!-- avisos -->
 <dialog id="dBell" class="modal sm">
@@ -170,7 +185,7 @@
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-<script src="config.js?v=202611191607"></script>
-<script src="app.js?v=202611191607"></script>
+<script src="config.js?v=202612011102"></script>
+<script src="app.js?v=202612011102"></script>
 </body>
 </html>
