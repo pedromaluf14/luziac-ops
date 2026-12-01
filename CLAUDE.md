@@ -35,6 +35,12 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
   as tarefas se ligam por `meta.origem` (na Edição) e `meta.filhas` (na Gravação).
 - Avisos: sino no topo (Sua vez, Vence amanhã, Etapa sem dono para Carol e Pedro), calculado no navegador;
   o "lido" fica no navegador de cada um. Sem Google Chat por decisão do Pedro (tudo dentro do Ops).
+- Chat (balão no canto inferior direito): grupo "Equipe" (`canal='geral'`) e conversas individuais (`canal='dm:<uuidA>:<uuidB>'`,
+  uuids das contas de login em ordem). Privacidade garantida pelo **banco** (RLS em `mensagens`: só lê conversa individual
+  quem tem o próprio uuid no canal). `perfis` liga conta ↔ nome da equipe (cada um grava o próprio no login / "Quem é você?").
+  Pessoa que ainda não entrou no Ops aparece como "Ainda não entrou" (não dá para mandar mensagem antes).
+  Não lidas: marcador por conversa no navegador de cada um. Sem anexos por enquanto.
+- Comentários: conversa dentro de cada tarefa (`comentarios`), com @nome; quem é marcado recebe aviso no sino.
 - Senhas: só interno, por decisão do Pedro. Cada um troca a própria em "Trocar minha senha" (menu do nome, `updateUser`).
   Quem esqueceu fala com o Pedro ou a Carol, que redefinem no SQL Editor:
   `update auth.users set encrypted_password = crypt('nova', gen_salt('bf')) where email = '...';`. Sem recuperação por e-mail.

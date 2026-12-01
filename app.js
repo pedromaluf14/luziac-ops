@@ -137,7 +137,7 @@ function tcard(t, drag=true){
         n&&n.rodada>1?`<span class="chip">Rodada ${n.rodada}</span>`:"",
         due?`<span class="due ${dueCls}">${dueCls==="late"?"Atrasada · ":dueCls==="today"?"Hoje · ":"até "}${ddmm(due)}</span>`:""].join("");
       return chips?`<span class="tmeta">${chips}</span>`:"" })():""}
-    ${t.meta?.origem?`<span class="relchip">${ic("link")} da gravação</span>`:""}${(t.meta?.filhas||[]).length?`<span class="relchip">${ic("link")} ${t.meta.filhas.length} ${t.meta.filhas.length===1?"edição":"edições"}</span>`:""}
+    ${(()=>{ const n=(S.comments||[]).filter(c=>c.task_id===t.id).length; return n?`<span class="relchip">${ic("chat")} ${n} ${n===1?"comentário":"comentários"}</span>`:"" })()}${t.meta?.origem?`<span class="relchip">${ic("link")} da gravação</span>`:""}${(t.meta?.filhas||[]).length?`<span class="relchip">${ic("link")} ${t.meta.filhas.length} ${t.meta.filhas.length===1?"edição":"edições"}</span>`:""}
   </div>`;
 }
 
@@ -188,6 +188,7 @@ const ICON={
   building:'<path d="M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 9h5a1 1 0 0 1 1 1v11M3 21h18M8 8h2M8 12h2M8 16h2"/>',
   users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
   link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.8A8 8 0 1 1 21 12z"/>',
   bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'};
 const ic=(k,cls="")=>`<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
@@ -499,7 +500,7 @@ function openTask(t, preset={}){
   $("tStatus").innerHTML=COLS.map(([k,l])=>`<option value="${k}" ${k===(t?.status||preset.status||"fazer")?"selected":""}>${l}</option>`).join("");
   $("tNotas").value=t?.notas||preset.notas||"";
   $("tDel").hidden=!t; $("tConfirm").hidden=true; taskErr("");
-  drawItems(); drawLinks(); drawRel(t);
+  drawItems(); drawLinks(); drawRel(t); drawComments();
   if(!t && preset.modelo){ const m=tplByName(preset.modelo); if(m) applyTemplate(m, preset.base) }
   $("dTask").showModal();
   if(!t) setTimeout(()=>$("tTitulo").focus(),30);
@@ -600,6 +601,137 @@ $("fPecas").onsubmit=async e=>{
   $("dPecas").close(); loadAll();
 };
 
+/* ===== Comentários na tarefa ===== */
+const linkify = html => html.replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>');
+const markMentions = html => TEAM.reduce((h,p)=>h.replace(new RegExp("@"+p.n,"gi"),`<b class="mention">@${p.n}</b>`),html);
+const mentionsIn = txt => TEAM.filter(p=>normTxt(txt).includes("@"+normTxt(p.n))).map(p=>p.n);
+const hhmm = iso => { const d=new Date(iso); return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}` };
+const quando = iso => { const d=isoOf(new Date(iso)), t0=todayISO(); return d===t0?`hoje ${hhmm(iso)}`:d===addDays(t0,-1)?`ontem ${hhmm(iso)}`:`${ddmm(d)} ${hhmm(iso)}` };
+function drawComments(){
+  const id=S.editTask, box=$("tComBox");
+  box.hidden=!S.comOk;
+  $("tComNew").hidden=!id; $("tComHint").hidden=!!id; $("tMention").hidden=true;
+  const list=(S.comments||[]).filter(c=>c.task_id===id);
+  $("tComList").innerHTML=list.map(c=>`<li class="com"><span class="av sm">${initials(c.autor)}</span><div class="com-main">
+      <div class="com-top"><b>${esc(c.autor)}</b><span class="muted">${quando(c.criado_em)}</span>${c.autor_id===S.uid?`<button type="button" class="com-del" data-comdel="${c.id}" aria-label="Apagar comentário">×</button>`:""}</div>
+      <div class="com-txt">${markMentions(linkify(esc(c.texto)))}</div></div></li>`).join("") || (id?`<li class="muted com-empty">Nenhum comentário ainda.</li>`:"");
+  if(id) $("tComTxt").placeholder="Escreva um comentário… (@nome avisa a pessoa)";
+}
+async function postComment(){
+  const txt=$("tComTxt").value.trim(); if(!txt||!S.editTask) return;
+  if(!S.me){ taskErr("Escolha seu nome (menu no canto de cima) antes de comentar."); return }
+  $("tComBtn").disabled=true;
+  const r=await S.sb.from("comentarios").insert({task_id:S.editTask, autor:S.me, texto:txt, mencoes:mentionsIn(txt)}).select().single();
+  $("tComBtn").disabled=false;
+  if(r.error){ taskErr("Não deu para comentar agora. Tente de novo."); return }
+  $("tComTxt").value=""; addComment(r.data);
+}
+function addComment(c){ if(!c||S.comments.some(x=>x.id===c.id)) return; S.comments.push(c); if($("dTask").open && S.editTask===c.task_id) drawComments(); render() }
+$("tComBtn").onclick=postComment;
+$("tComTxt").addEventListener("keydown",e=>{ if(e.key==="Enter" && (e.ctrlKey||e.metaKey)){ e.preventDefault(); postComment() } });
+$("tComList").addEventListener("click",async e=>{ const b=e.target.closest("[data-comdel]"); if(!b) return; const id=+b.dataset.comdel;
+  const r=await S.sb.from("comentarios").delete().eq("id",id); if(!r.error){ S.comments=S.comments.filter(c=>c.id!==id); drawComments(); render() } });
+/* sugestão de nomes ao digitar @ */
+function mentionPicker(input, box){
+  input.addEventListener("input",()=>{ const before=input.value.slice(0,input.selectionStart), m=before.match(/@([^\s@]*)$/);
+    if(!m){ box.hidden=true; return }
+    const q=normTxt(m[1]), opts=TEAM.filter(p=>p.n!==S.me && normTxt(p.n).startsWith(q));
+    box.innerHTML=opts.map(p=>`<button type="button" data-pick="${esc(p.n)}">${av(p.n,"sm")} ${esc(p.n)}</button>`).join(""); box.hidden=!opts.length });
+  box.addEventListener("mousedown",e=>e.preventDefault());
+  box.addEventListener("click",e=>{ const b=e.target.closest("[data-pick]"); if(!b) return;
+    const pos=input.selectionStart, before=input.value.slice(0,pos).replace(/@([^\s@]*)$/,"@"+b.dataset.pick+" ");
+    input.value=before+input.value.slice(pos); input.focus(); input.setSelectionRange(before.length,before.length); box.hidden=true });
+}
+mentionPicker($("tComTxt"),$("tMention"));
+
+/* ===== Chat: grupo da Equipe + conversas individuais (privadas pela conta de login) ===== */
+S.perfis=[]; S.msgs=[]; S.comments=[]; S.chat={open:false,canal:null};
+const uidOf = name => S.perfis.find(p=>p.nome===name)?.id;
+const dmCanal = uid => "dm:"+[S.uid,uid].sort().join(":");
+const canalName = c => c==="geral" ? "Equipe" : (S.perfis.find(p=>p.id!==S.uid && c.includes(p.id))?.nome || "Conversa");
+const chatKey = () => "ops-chat-read-"+(S.uid||"");
+function chatRead(){ let r={}; try{ r=JSON.parse(localStorage.getItem(chatKey())||"{}") }catch(_){} if(!r.__inicio){ r.__inicio=new Date().toISOString(); try{ localStorage.setItem(chatKey(),JSON.stringify(r)) }catch(_){} } return r }
+function setChatRead(c){ const r=chatRead(); r[c]=new Date().toISOString(); try{ localStorage.setItem(chatKey(),JSON.stringify(r)) }catch(_){} }
+function unreadIn(c,r=chatRead()){ const since=r[c]||r.__inicio; return S.msgs.filter(m=>m.canal===c && m.autor_id!==S.uid && m.criado_em>since).length }
+function chatUnreadTotal(){ if(!S.chatOk||!S.uid) return 0; const r=chatRead(); return [...new Set(S.msgs.map(m=>m.canal))].reduce((n,c)=>n+unreadIn(c,r),0) }
+async function syncPerfil(){ if(!S.me||!S.uid) return; await S.sb.from("perfis").upsert({id:S.uid, nome:S.me, atualizado_em:new Date().toISOString()}) }
+async function loadChat(){
+  const [pf,ms,cm]=await Promise.all([
+    S.sb.from("perfis").select("id,nome"),
+    S.sb.from("mensagens").select("*").order("criado_em",{ascending:false}).limit(800),
+    S.sb.from("comentarios").select("*").order("criado_em",{ascending:false}).limit(1500)]);
+  S.chatOk=!pf.error&&!ms.error; S.comOk=!cm.error;
+  if(!pf.error) S.perfis=pf.data; if(!ms.error) S.msgs=ms.data.slice().reverse(); if(!cm.error) S.comments=cm.data.slice().reverse();
+  render(); renderChat(); if($("dTask").open) drawComments();
+}
+function subscribeChat(){
+  S.sb.channel("chat")
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"mensagens"},p=>addMsg(p.new))
+    .on("postgres_changes",{event:"DELETE",schema:"public",table:"mensagens"},p=>{ S.msgs=S.msgs.filter(m=>m.id!==p.old?.id); renderChat() })
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"comentarios"},p=>addComment(p.new))
+    .on("postgres_changes",{event:"DELETE",schema:"public",table:"comentarios"},p=>{ S.comments=S.comments.filter(c=>c.id!==p.old?.id); if($("dTask").open) drawComments(); render() })
+    .on("postgres_changes",{event:"*",schema:"public",table:"perfis"},async()=>{ const r=await S.sb.from("perfis").select("id,nome"); if(!r.error){ S.perfis=r.data; renderChat() } })
+    .subscribe();
+}
+function addMsg(m){
+  if(!m||S.msgs.some(x=>x.id===m.id)) return;
+  S.msgs.push(m);
+  const vendo=S.chat.open && S.chat.canal===m.canal && document.visibilityState==="visible";
+  if(vendo) setChatRead(m.canal);
+  else if(m.autor_id!==S.uid) toast(`${m.canal==="geral"?"Equipe · ":""}${m.autor}: ${m.texto.length>70?m.texto.slice(0,70)+"…":m.texto}`);
+  renderChat(); renderBell();
+}
+function renderChat(){
+  $("chatFab").hidden=!S.chatOk || S.chat.open;
+  const n=chatUnreadTotal(); $("chatN").hidden=!n; $("chatN").textContent=n>9?"9+":n;
+  renderBell();
+  if(!S.chat.open) return;
+  const c=S.chat.canal;
+  $("chatBack").hidden=!c; $("chatForm").hidden=!c; $("chatTitle").textContent=c?canalName(c):"Conversas";
+  if(!S.me){ $("chatBody").innerHTML=`<p class="muted chat-empty">Escolha seu nome no menu do canto de cima para conversar.</p>`; $("chatForm").hidden=true; return }
+  if(!c){
+    const r=chatRead(), last=k=>S.msgs.filter(m=>m.canal===k).pop();
+    const row=(k,label,mono,sub)=>{ const l=last(k), u=unreadIn(k,r);
+      return `<li><button type="button" class="chat-row ${u?"unread":""}" data-canal="${esc(k)}">${mono}
+        <span class="cr-main"><b>${esc(label)}</b><small>${l?esc((l.autor_id===S.uid?"Você: ":k==="geral"?l.autor+": ":"")+l.texto):esc(sub)}</small></span>
+        <span class="cr-side">${l?`<time>${quando(l.criado_em).replace("hoje ","")}</time>`:""}${u?`<span class="chat-badge">${u}</span>`:""}</span></button></li>` };
+    const pessoas=TEAM.filter(p=>p.n!==S.me).map(p=>({p,uid:uidOf(p.n)}));
+    const comConta=pessoas.filter(x=>x.uid).map(x=>({...x,k:dmCanal(x.uid)}))
+      .sort((a,b)=>(last(b.k)?.criado_em||"").localeCompare(last(a.k)?.criado_em||"")||a.p.n.localeCompare(b.p.n,"pt"));
+    const semConta=pessoas.filter(x=>!x.uid);
+    $("chatBody").innerHTML=`<ul class="chat-list">${row("geral","Equipe",`<span class="mono">${ic("users")}</span>`,"Todo mundo da LUZIAC")}
+      ${comConta.map(x=>row(x.k,x.p.n,av(x.p.n),x.p.role)).join("")}
+      ${semConta.map(x=>`<li><div class="chat-row off">${av(x.p.n)}<span class="cr-main"><b>${esc(x.p.n)}</b><small>Ainda não entrou no Ops</small></span></div></li>`).join("")}</ul>`;
+    return;
+  }
+  const msgs=S.msgs.filter(m=>m.canal===c); let lastDay="", lastAutor="";
+  $("chatBody").innerHTML=msgs.length?`<div class="msgs">${msgs.map(m=>{
+      const d=isoOf(new Date(m.criado_em)), mine=m.autor_id===S.uid;
+      const sep=d!==lastDay?`<div class="day">${d===todayISO()?"Hoje":d===addDays(todayISO(),-1)?"Ontem":ddmm(d)}</div>`:"";
+      const showName=!mine && c==="geral" && (m.autor!==lastAutor||sep);
+      lastDay=d; lastAutor=m.autor;
+      return `${sep}<div class="msg ${mine?"mine":""}">${showName?`<span class="who">${esc(m.autor)}</span>`:""}<div class="bub">${linkify(esc(m.texto))}<time>${hhmm(m.criado_em)}</time></div></div>`;
+    }).join("")}</div>`:`<p class="muted chat-empty">${c==="geral"?"Nenhuma mensagem no grupo ainda. Diga oi para a equipe.":"Comece a conversa."}</p>`;
+  const body=$("chatBody"); body.scrollTop=body.scrollHeight;
+}
+function openCanal(c){ S.chat.canal=c; if(c) setChatRead(c); renderChat(); if(c) setTimeout(()=>$("chatIn").focus(),30) }
+$("chatFab").onclick=()=>{ S.chat.open=true; $("chatPanel").hidden=false; document.body.classList.add("chat-on"); openCanal(S.chat.canal) };
+$("chatClose").onclick=()=>{ S.chat.open=false; $("chatPanel").hidden=true; document.body.classList.remove("chat-on"); renderChat() };
+$("chatBack").onclick=()=>openCanal(null);
+$("chatBody").addEventListener("click",e=>{ const b=e.target.closest("[data-canal]"); if(b) openCanal(b.dataset.canal) });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape" && S.chat.open && !document.querySelector("dialog[open]")) $("chatClose").click() });
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && S.chat.open && S.chat.canal){ setChatRead(S.chat.canal); renderChat() } });
+const chatIn=$("chatIn");
+chatIn.addEventListener("input",()=>{ chatIn.style.height="auto"; chatIn.style.height=Math.min(chatIn.scrollHeight,120)+"px" });
+chatIn.addEventListener("keydown",e=>{ if(e.key==="Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); $("chatForm").requestSubmit() } });
+$("chatForm").onsubmit=async e=>{
+  e.preventDefault(); const txt=chatIn.value.trim(), c=S.chat.canal; if(!txt||!c||!S.me) return;
+  chatIn.value=""; chatIn.style.height="auto";
+  const r=await S.sb.from("mensagens").insert({canal:c, autor:S.me, texto:txt}).select().single();
+  if(r.error){ chatIn.value=txt; toast("Não deu para enviar. Tente de novo."); return }
+  addMsg(r.data); setChatRead(c);
+};
+
 /* ===== Sino de avisos: sua vez, vence amanhã, etapa sem dono ===== */
 const BASE_TITLE=document.title;
 function bellItems(){
@@ -614,6 +746,10 @@ function bellItems(){
     }
     if(!n.resp && coord) out.push({id:`semdono:${t.id}:${n.id}`, k:"Etapa sem dono", cls:"late", t, txt:n.texto, when:prev?.feitoEm||t.criadoEm||""});
   });
+  (S.comments||[]).filter(c=>c.autor_id!==S.uid && (c.mencoes||[]).includes(S.me)).slice(-30).forEach(c=>{
+    const t=S.tasks.find(x=>x.id===c.task_id);
+    if(t) out.push({id:`men:${c.id}`, k:`${c.autor} te marcou`, cls:"", t, txt:c.texto.length>90?c.texto.slice(0,90)+"…":c.texto, when:c.criado_em});
+  });
   return out.sort((a,b)=>(b.when||"").localeCompare(a.when||""));
 }
 const bellKey=()=>"ops-bell-"+slug(S.me||"");
@@ -621,7 +757,8 @@ function bellRead(){ try{ return new Set(JSON.parse(localStorage.getItem(bellKey
 function renderBell(){
   const list=bellItems(), read=bellRead(), n=list.filter(x=>!read.has(x.id)).length;
   $("bellN").hidden=!n; $("bellN").textContent=n>9?"9+":n;
-  document.title=n?`(${n}) ${BASE_TITLE}`:BASE_TITLE;
+  const total=n+chatUnreadTotal();
+  document.title=total?`(${total}) ${BASE_TITLE}`:BASE_TITLE;
 }
 $("bellBtn").onclick=()=>{
   const list=bellItems(), read=bellRead();
@@ -677,7 +814,7 @@ function askWho(){
   $("dWho").showModal();
 }
 $("whoGrid").onclick=async e=>{ const b=e.target.closest("[data-who]"); if(!b) return;
-  S.me=b.dataset.who; await S.sb.auth.updateUser({data:{nome:S.me}}); $("dWho").close(); render() };
+  S.me=b.dataset.who; await S.sb.auth.updateUser({data:{nome:S.me}}); await syncPerfil(); loadChat(); $("dWho").close(); render() };
 $("dWho").addEventListener("cancel",e=>e.preventDefault());
 $("meBtn").onclick=()=>{ $("dMeTitle").textContent=S.me||"Sua conta"; $("dMeEmail").textContent=S.email; $("dMe").showModal() };
 $("changeWho").onclick=()=>{ $("dMe").close(); askWho() };
@@ -770,9 +907,9 @@ $("fLogin").addEventListener("focusout",()=>setTimeout(()=>{ if(!$("fLogin").con
 
 function start(session){
   BG.stop(); $("login").hidden=true; $("app").hidden=false;
-  S.email=session.user.email||"";
+  S.email=session.user.email||""; S.uid=session.user.id||"";
   S.me=person(session.user.user_metadata?.nome)?.n||null;
-  S.route=parseRoute(); render(); loadAll().then(()=>{ if(!S.me) askWho() }); subscribe();
+  S.route=parseRoute(); render(); loadAll().then(()=>{ if(!S.me) askWho(); else syncPerfil(); loadChat() }); subscribe(); subscribeChat();
   window.addEventListener("beforeunload",markSeen);
   document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="hidden") markSeen() });
 }
