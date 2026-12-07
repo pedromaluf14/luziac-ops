@@ -402,7 +402,7 @@ function viewTorre(){
   const group=(title,list,cls)=>list.length?`<div class="group"><div class="group-h"><span class="gname ${cls}">${title}</span><span class="gcount">${list.length}</span></div><div class="alerts">${list.map(alertCard).join("")}</div></div>`:"";
   return `<div class="page-head"><div><span class="label">Campanhas · Meta e Google Ads</span><h2 class="sec-title" style="font-size:32px">Torre de controle<span class="grad">.</span></h2>
       <p class="muted" style="margin:4px 0 0">Verificado ${st?.ultima_execucao?ago(st.ultima_execucao):"ainda não"}${st?.contas?` · ${st.contas} contas`:""} · atualiza sozinha de hora em hora</p>
-      ${st?.erro?`<details class="err" style="margin-top:6px"><summary style="cursor:pointer">A última verificação teve um problema técnico (o Pedro já é avisado por aqui)</summary><small style="word-break:break-word">${esc(st.erro)}</small></details>`:""}</div>
+      ${st?.erro?`<details class="err" style="margin-top:6px"><summary style="cursor:pointer">A última verificação teve um problema técnico</summary><small style="word-break:break-word">${esc(st.erro)}</small></details>`:""}</div>
     <div class="nums torre-nums"><div class="${urg.length?"bad":""}"><b>${act.filter(a=>a.nivel==="urgente"&&!a.visto_por).length}</b><small>urgentes</small></div><div class="warn"><b>${act.filter(a=>a.nivel!=="urgente"&&!a.visto_por).length}</b><small>atenção</small></div><div><b>${seen}</b><small>vistos</small></div></div></div>
     ${torreVisual()}
     <label class="step-check" style="margin-bottom:14px"><input type="checkbox" id="showSeen" ${S.showSeen?"checked":""}>Mostrar alertas já vistos</label>
