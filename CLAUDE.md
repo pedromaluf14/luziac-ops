@@ -17,6 +17,13 @@ Quem pede ajustes é a equipe da LUZIAC, em português, sem jargão técnico. Re
   Também grava `torre_contas` (uma linha por conta: gasto/leads 7d e 7d anteriores, série de 14 dias, saldo,
   dias de verba e saúde = pior alerta ativo da conta, ou "parada" sem gasto), que alimenta os gráficos da Torre
   (KPIs, "Quanto tempo a verba aguenta", cards de saúde com minigráfico) e o bloco "Campanhas" na página do cliente.
+  Toda conta que investiu nos últimos 14 dias aparece; sem limite de gastos (ou Google) aparece só com o ritmo R$/dia.
+- **Lopes ABC e Lopes LIL = por produto** (abas próprias na Torre). Os produtos, verbas (`seedTotal`, já sem os 13%),
+  datas `VERBA_VALID_UNTIL` e a Black November (`BN_PRODUCTS`) são lidos **dos painéis** (lopesabc/lopeslil.luziac.com.br:
+  `index.html` + `metrics.json`, lista `DASHES` em `scripts/torre.py`), com as mesmas regras deles. Mudou verba no painel,
+  a Torre acompanha sozinha. Linhas com `plataforma='produto'` em `torre_contas` (colunas `grupo`, `verba`, `valido_ate`, SQL 07).
+  Verba de produto só alerta/fica laranja se acabar **antes** da data "Válida até" (acabar junto com a renovação é o plano).
+- **Dias sempre inteiros, arredondados para baixo** (`Math.floor` / `math.floor`), em tela e nos alertas.
   Secrets do repositório: `WINDSOR_API_KEY`, `SUPABASE_SERVICE_KEY`. **Nunca** peça essas chaves no chat
   nem as coloque no código.
 

@@ -16,7 +16,7 @@ const COLS = [
   ["feito","Concluído","var(--good)"]];
 
 /* ===== Estado e utilitários ===== */
-const S = {sb:null, me:null, email:"", clients:[], tasks:[], templates:[], alerts:[], torre:null, showSeen:false, fClient:"", fWho:"", q:"", route:{tab:"quadro"},
+const S = {sb:null, me:null, email:"", clients:[], tasks:[], templates:[], alerts:[], torre:null, showSeen:false, torreTab:(()=>{try{return localStorage.getItem("ops.torreTab")||"geral"}catch(_){return "geral"}})(), fClient:"", fWho:"", q:"", route:{tab:"quadro"},
   editTask:null, editItems:[], editTpl:null, tplItems:[]};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -231,7 +231,8 @@ function viewClient(id){
   if(!c) return `<a class="link-btn back" href="#clientes">← Clientes</a><p class="muted">Cliente não encontrado.</p>`;
   const list=S.tasks.filter(t=>t.cliente===id);
   const al=S.alerts.filter(a=>a.ativo&&a.cliente===id&&!a.visto_por);
-  const contas=(S.contas||[]).filter(x=>x.cliente===id);
+  const contas=(S.contas||[]).filter(x=>x.cliente===id && x.plataforma!=="produto");
+  const temProd=(S.contas||[]).some(x=>x.cliente===id && x.plataforma==="produto");
   return `<a class="link-btn back" href="#clientes">← Clientes</a>
     ${c.arquivado?`<div class="banner arq-banner">${ic("copy")} <span><b>Cliente arquivado.</b> Não aparece nas listas nem ao criar tarefas. As tarefas antigas continuam aqui.</span><button class="btn" type="button" id="cliReativar">Reativar cliente</button></div>`:""}
     <div class="page-head"><div class="who">${mono(c.name).replace('class="mono"','class="mono lg"')}<div><span class="label">Cliente</span><h2 class="sec-title" style="font-size:32px">${esc(c.name)}</h2></div></div>
@@ -239,7 +240,7 @@ function viewClient(id){
     <button class="btn primary" type="button" data-add='${esc(JSON.stringify({cliente:id}))}'>+ tarefa para ${esc(c.name)}</button></div></div>
     <div class="confirm" id="cliConfirm" hidden><span><b>Remover ${esc(c.name)}?</b> Ele sai das listas e dos seletores. As tarefas antigas continuam com o nome dele, e dá para reativar depois.</span>
       <button class="btn danger" type="button" id="cliRemoverSim">Remover</button><button class="btn ghost" type="button" id="cliRemoverNao">Cancelar</button></div>
-    ${contas.length?`<div class="group"><div class="group-h"><span class="gname">${ic("radar")} Campanhas</span></div><div class="hgrid">${contas.map(healthCard).join("")}</div></div>`:""}
+    ${contas.length?`<div class="group"><div class="group-h"><span class="gname">${ic("radar")} Campanhas</span>${temProd?`<a class="gcount" href="#torre" data-ttab="${esc(id)}">ver verba e saúde por produto →</a>`:""}</div><div class="hgrid">${contas.map(healthCard).join("")}</div></div>`:""}
     ${al.length?`<div class="group"><div class="group-h"><span class="gname u">${ic("radar")} Torre de controle</span><span class="gcount">${al.length}</span></div><div class="alerts">${al.map(alertCard).join("")}</div></div>`:""}
     ${boardHTML(list,{cliente:id})}`;
 }
@@ -313,7 +314,7 @@ function renderTorreBadge(){ const b=$("torreBadge"); if(!b) return; const k=S.a
 function alertCard(a){
   const cname=a.cliente?clientName(a.cliente):(a.conta||"Conta sem cliente");
   return `<div class="alert ${a.nivel} ${a.visto_por?"seen":""}">
-    <div class="al-top"><span class="ct">${esc(cname)}</span><span class="al-tags"><span class="chip">${a.plataforma==="google"?"Google Ads":"Meta"}</span><span class="chip">${esc(TIPOS[a.tipo]||a.tipo)}</span></span></div>
+    <div class="al-top"><span class="ct">${esc(cname)}</span><span class="al-tags"><span class="chip">${a.plataforma==="google"?"Google Ads":a.plataforma==="produto"?"Meta · produto":"Meta"}</span><span class="chip">${esc(TIPOS[a.tipo]||a.tipo)}</span></span></div>
     <div class="al-t">${esc(a.titulo)}</div>
     <div class="al-d">${esc(a.detalhe||"")}</div>
     <div class="al-foot"><span class="muted">${a.conta&&a.cliente?esc(a.conta)+" · ":""}desde ${ago(a.criado_em)}${a.visto_por?` · visto por ${esc(a.visto_por)}`:""}</span><span class="sp"></span>
@@ -332,7 +333,17 @@ function delta(now, before, melhor){
   const v=now/before-1, up=v>0, flat=Math.abs(v)<0.05, good=flat?null:(melhor==="sobe"?up:!up);
   return `<span class="dl ${good===null?"":good?"good":"bad"}">${flat?"→":up?"↑":"↓"} ${Math.abs(v*100).toFixed(0)}%<small> vs semana anterior</small></span>`;
 }
-const contaNome = c => c.cliente ? clientName(c.cliente) : (c.conta || "Conta sem cliente");
+const contaNome = c => c.plataforma==="produto" ? (c.conta||"Produto") : c.cliente ? clientName(c.cliente) : (c.conta || "Conta sem cliente");
+/* dias sempre inteiros, arredondados para baixo */
+const diasTxt = d => { const f=Math.floor(Math.max(d,0)); return f<1?"acaba hoje":f===1?"1 dia":`${f} dias` };
+const PROD_TABS = [["lopes-abc","Lopes ABC","https://lopesabc.luziac.com.br","lopesabc.luziac.com.br"],["lopes-lil","Lopes LIL","https://lopeslil.luziac.com.br","lopeslil.luziac.com.br"]];
+/* a verba acaba antes da data "Válida até" do painel? (acabar junto com a renovação é o plano) */
+function verbaCurta(c){
+  if(c.dias_verba==null) return false;
+  const v=c.valido_ate, t0=todayISO();
+  if(!v || v<t0) return true;
+  return addDays(t0,Math.floor(Math.max(c.dias_verba,0)))<v;
+}
 function spark(c){
   const s=c.serie||[], max=Math.max(1,...s.map(x=>x.l||0)), W=s.length*10, H=40;
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${c.plataforma==="google"?"Conversões":"Leads"} por dia nos últimos 14 dias">
@@ -346,57 +357,118 @@ function healthCard(c){
   const href=c.cliente?`#cliente-${esc(c.cliente)}`:"#torre";
   return `<a class="hcard ${cls}" href="${href}">
     <span class="hc-top"><span class="hc-name">${esc(contaNome(c))}</span><span class="st ${cls}">${lbl}</span></span>
-    <span class="hc-sub">${c.plataforma==="google"?"Google Ads":"Meta"}${c.cliente&&c.conta?` · ${esc(c.conta)}`:""}</span>
+    <span class="hc-sub">${c.plataforma==="produto"?`${esc(clientName(c.cliente))}${c.grupo?` · ${esc(c.grupo)}`:" · produto"}`:`${c.plataforma==="google"?"Google Ads":"Meta"}${c.cliente&&c.conta?` · ${esc(c.conta)}`:""}`}</span>
     <span class="hc-main"><span><small>${cplLbl} · 7 dias</small><b>${cpl==null?"—":brl(cpl)}</b>${cpl!=null&&cplA!=null?delta(cpl,cplA,"desce"):""}</span></span>
     <span class="hc-row"><span><b>${nfmt(c.leads_7d)}</b> ${unid} ${delta(c.leads_7d,c.leads_ant,"sobe")}</span><span><b>${brl0(c.gasto_7d)}</b> investidos</span></span>
     ${spark(c)}
     <span class="hc-leg"><i class="prev"></i>semana anterior <i class="cur"></i>últimos 7 dias</span>
   </a>`;
 }
+const VMAX=15;
+function vrow(c, opt={}){
+  const d=c.dias_verba, prod=c.plataforma==="produto", curta=prod?verbaCurta(c):true;
+  const cls=!curta?"good":d<2?"bad":d<5?"warn":"good", w=Math.max(1.5,Math.min(d,VMAX)/VMAX*100);
+  const t0=todayISO(), fim=addDays(t0,Math.floor(Math.max(d,0)));
+  const v=c.valido_ate, vd=v&&v>=t0?Math.round((Date.parse(v)-Date.parse(t0))/864e5):null;
+  const ren=vd!=null&&vd<=VMAX?`<i class="vren" style="left:${vd/VMAX*100}%" title="${c.grupo?"fim da promoção":"renovação da verba"}: ${ddmm(v)}"></i>`:"";
+  const nota=prod?(v&&v<t0?` · <b class="warn">“Válida até” ${ddmm(v)} já passou</b>`:v?` · ${c.grupo?"promoção até":"vale até"} ${ddmm(v)}${curta?"":" ✓"}`:""):"";
+  const sub=opt.sub!=null?opt.sub:(prod?(c.grupo||""):(c.conta||""));
+  return `<div class="vrow" title="${esc(contaNome(c))}: saldo de ${brl(c.saldo)}${prod?` de ${brl(c.verba)} (verba do painel)`:" no limite de gastos"}, gastando ${brl(c.ritmo_dia)} por dia">
+    <span class="vname"><b>${esc(opt.nome||contaNome(c))}</b><small>${esc(sub)}</small></span>
+    <span class="vtrack"><i class="vbar ${cls}" style="width:${w}%"></i><i class="vmark" style="left:${2/VMAX*100}%"></i><i class="vmark" style="left:${5/VMAX*100}%"></i>${ren}</span>
+    <span class="vval"><b class="${cls}">${d>=VMAX+1?`${VMAX}+ dias`:diasTxt(d)}</b><small>${Math.floor(d)<1?"":`até ~${ddmm(fim)} · `}${brl0(Math.max(c.saldo,0))} ${prod?"restam":"restantes"}${nota}</small></span></div>`;
+}
+function vscale(ren){
+  return `<div class="vscale"><span></span><span class="vticks"><i style="left:0">0</i><i style="left:${2/VMAX*100}%">2 dias</i><i style="left:${5/VMAX*100}%">5 dias</i><i style="left:100%">${VMAX}+</i></span><span></span></div>
+    ${ren?`<p class="muted vnote"><i class="vren-leg"></i> data em que a verba renova (ou a promoção acaba). Acabar junto com a renovação é o planejado: só fica laranja ou vermelho o que acaba <b>antes</b>.</p>`:""}`;
+}
+/* Visão geral: todas as contas que investem */
 function verbaChart(contas){
-  const lim=contas.filter(c=>c.dias_verba!=null && c.saude!=="parada").sort((a,b)=>a.dias_verba-b.dias_verba);
-  const semLimite=contas.filter(c=>c.plataforma==="meta" && c.dias_verba==null && c.saude!=="parada").length;
-  if(!lim.length) return `<p class="muted">Nenhuma conta do Meta com limite de gastos definido${semLimite?` (${semLimite} sem limite)`:""}.</p>`;
-  const MAX=15, t0=todayISO();
-  const rows=lim.map(c=>{ const d=c.dias_verba, cls=d<2?"bad":d<5?"warn":"good", w=Math.max(1.5,Math.min(d,MAX)/MAX*100);
-    const fim=addDays(t0,Math.floor(d)), txt=d<1?"acaba hoje":`${dec1(d)} dias`;
-    return `<div class="vrow" title="${esc(contaNome(c))}: saldo de ${brl(c.saldo)} no limite de gastos, gastando ${brl(c.ritmo_dia)} por dia">
-      <span class="vname"><b>${esc(contaNome(c))}</b><small>${esc(c.conta||"")}</small></span>
-      <span class="vtrack"><i class="vbar ${cls}" style="width:${w}%"></i><i class="vmark" style="left:${2/MAX*100}%"></i><i class="vmark" style="left:${5/MAX*100}%"></i></span>
-      <span class="vval"><b class="${cls}">${d>MAX?`${MAX}+ dias`:txt}</b><small>${d<1?"":`até ~${ddmm(fim)} · `}${brl0(c.saldo)} restantes</small></span></div>` }).join("");
-  return `<div class="vchart">${rows}
-    <div class="vscale"><span></span><span class="vticks"><i style="left:0">0</i><i style="left:${2/MAX*100}%">2 dias</i><i style="left:${5/MAX*100}%">5 dias</i><i style="left:100%">${MAX}+</i></span><span></span></div></div>
-    ${semLimite?`<p class="muted vnote">${semLimite} ${semLimite===1?"conta do Meta não tem":"contas do Meta não têm"} limite de gastos definido, então não dá para prever quando acaba.</p>`:""}`;
+  const ativas=contas.filter(c=>c.saude!=="parada");
+  const porProd=new Set(PROD_TABS.map(t=>t[0]).filter(id=>(S.contas||[]).some(x=>x.plataforma==="produto"&&x.cliente===id)));
+  const comDias=ativas.filter(c=>c.dias_verba!=null && !porProd.has(c.cliente)).sort((a,b)=>a.dias_verba-b.dias_verba);
+  const prodRows=[...porProd].map(id=>{
+    const ps=(S.contas||[]).filter(x=>x.plataforma==="produto"&&x.cliente===id&&x.saude!=="parada");
+    const curtos=ps.filter(verbaCurta).sort((a,b)=>a.dias_verba-b.dias_verba), pior=curtos[0];
+    const cls=!pior?"good":pior.dias_verba<2?"bad":pior.dias_verba<5?"warn":"good";
+    return `<button type="button" class="vrow vlink" data-ttab="${esc(id)}">
+      <span class="vname"><b>${esc(clientName(id))}</b><small>verba por produto (painel)</small></span>
+      <span class="vprod">${ps.length} produtos · <b class="${cls}">${curtos.length?`${curtos.length} ${curtos.length===1?"acaba":"acabam"} antes da renovação`:"todos cobrem até a renovação"}</b>${pior?` <span class="muted">(${esc(pior.conta)}: ${diasTxt(pior.dias_verba)})</span>`:""}</span>
+      <span class="vval"><b class="accent">ver produtos →</b></span></button>`;
+  }).join("");
+  const sem=ativas.filter(c=>c.dias_verba==null && !porProd.has(c.cliente)).sort((a,b)=>b.ritmo_dia-a.ritmo_dia);
+  const semRows=sem.map(c=>`<div class="vrow vnone">
+      <span class="vname"><b>${esc(contaNome(c))}</b><small>${esc(c.plataforma==="google"?"Google Ads":c.conta||"")}</small></span>
+      <span class="vprod muted">${c.plataforma==="google"?"Google Ads não informa saldo":"sem limite de gastos no Meta"}</span>
+      <span class="vval"><b>${brl0(c.ritmo_dia)}/dia</b><small>${brl0(c.gasto_7d)} em 7 dias</small></span></div>`).join("");
+  if(!comDias.length && !prodRows && !semRows) return `<p class="muted">Nenhuma conta investindo nos últimos 7 dias.</p>`;
+  return `<div class="vchart">${comDias.map(c=>vrow(c)).join("")}${comDias.length?vscale(false):""}
+    ${prodRows?`<div class="vsep">Verba controlada por produto</div>${prodRows}`:""}
+    ${semRows?`<div class="vsep">Sem previsão de fim (só o ritmo de gasto)</div>${semRows}`:""}</div>`;
+}
+function kpiRow(list, unidLbl, metaCpl, saudeLbl){
+  const ativas=list.filter(c=>c.saude!=="parada");
+  const sum=(k,l=ativas)=>l.reduce((a,c)=>a+Number(c[k]||0),0);
+  const meta=list.filter(c=>c.plataforma!=="google");
+  const g7=sum("gasto_7d"), gA=sum("gasto_ant"), l7=sum("leads_7d",meta), lA=sum("leads_ant",meta), g7m=sum("gasto_7d",meta), gAm=sum("gasto_ant",meta);
+  const cpl=l7?g7m/l7:null, cplA=lA?gAm/lA:null;
+  const cnt=k=>list.filter(c=>c.saude===k).length, tot=list.length;
+  const seg=["urgente","atencao","ok","parada"].map(k=>({k,n:cnt(k)})).filter(x=>x.n);
+  return `<div class="kpis">
+      <div class="kpi"><small>Investido · 7 dias</small><b>${brl0(g7)}</b>${delta(g7,gA,"neutro").replace(' good','').replace(' bad','')}</div>
+      <div class="kpi"><small>${unidLbl} · 7 dias</small><b>${nfmt(l7)}</b>${delta(l7,lA,"sobe")}</div>
+      <div class="kpi"><small>CPL médio · 7 dias${metaCpl?` · meta ${brl0(metaCpl)}`:""}</small><b class="${metaCpl&&cpl?cpl>metaCpl?"bad":"good":""}">${cpl==null?"—":brl(cpl)}</b>${cpl!=null?delta(cpl,cplA,"desce"):""}</div>
+      <div class="kpi"><small>${saudeLbl}</small><b>${cnt("ok")} <span class="of">de ${tot} saudáveis</span></b>
+        <span class="stack" role="img" aria-label="${seg.map(x=>`${x.n} ${SAUDE[x.k][0].toLowerCase()}`).join(", ")}">${seg.map(x=>`<i class="${SAUDE[x.k][1]}" style="flex:${x.n}" title="${x.n} ${SAUDE[x.k][0]}"></i>`).join("")}</span>
+        <span class="stack-leg">${seg.map(x=>`<span><i class="${SAUDE[x.k][1]}"></i>${x.n} ${SAUDE[x.k][0].toLowerCase()}</span>`).join("")}</span></div>
+    </div>`;
+}
+function torreTabs(){
+  const tabs=[["geral","Visão geral"],...PROD_TABS.map(t=>[t[0],t[1]])];
+  return `<div class="ttabs" role="tablist">${tabs.map(([id,l])=>{ const n=id==="geral"?0:(S.contas||[]).filter(x=>x.plataforma==="produto"&&x.cliente===id&&verbaCurta(x)&&x.saude!=="parada"&&x.dias_verba<5).length;
+    return `<button type="button" role="tab" class="ttab ${S.torreTab===id?"on":""}" aria-selected="${S.torreTab===id}" data-ttab="${id}">${esc(l)}${n?`<span class="tb">${n}</span>`:""}</button>` }).join("")}</div>`;
+}
+function torreProdutos(id){
+  const tab=PROD_TABS.find(t=>t[0]===id);
+  const ps=(S.contas||[]).filter(x=>x.plataforma==="produto"&&x.cliente===id);
+  if(!ps.length) return `<div class="banner">Os produtos de ${esc(tab[1])} aparecem depois da próxima verificação. Eles vêm do painel <a href="${tab[2]}" target="_blank" rel="noopener">${tab[3]}</a>.</div>`;
+  const metaCpl=id==="lopes-abc"?20:null;
+  const ativos=ps.filter(c=>c.saude!=="parada"&&c.dias_verba!=null);
+  const reg=ativos.filter(c=>!c.grupo).sort((a,b)=>a.dias_verba-b.dias_verba);
+  const grupos=[...new Set(ativos.filter(c=>c.grupo).map(c=>c.grupo))];
+  const ren=ativos.some(c=>c.valido_ate&&c.valido_ate>=todayISO());
+  const ord=[...ps].sort((a,b)=>SAUDE_ORD[a.saude]-SAUDE_ORD[b.saude]||(a.grupo||"").localeCompare(b.grupo||"")||a.conta.localeCompare(b.conta,"pt"));
+  const semVerba=ps.some(c=>c.verba==null);
+  return `<p class="muted tsrc">Produtos, verbas e datas “Válida até” vêm do painel <a href="${tab[2]}" target="_blank" rel="noopener">${tab[3]} ↗</a>, com as mesmas regras dele (verba já sem os 13% de imposto; Black November separada da verba do produto).</p>
+    ${semVerba?`<div class="banner">Falta rodar o arquivo <b>07-produtos-na-torre.sql</b> no Supabase para mostrar a verba de cada produto.</div>`:""}
+    ${kpiRow(ps,"Leads",metaCpl,"Saúde dos produtos")}
+    <div class="tgrid"><div class="card"><div class="card-h"><h3>${ic("clock")} Quanto tempo a verba de cada produto aguenta</h3><small class="muted">no ritmo dos últimos 7 dias</small></div>
+      <div class="vchart">${reg.map(c=>vrow(c)).join("")}
+        ${grupos.map(g=>{ const l=ativos.filter(c=>c.grupo===g).sort((a,b)=>a.dias_verba-b.dias_verba); const v=l[0]?.valido_ate;
+          return `<div class="vsep">${esc(g)}${v?` · até ${ddmm(v)}`:""}</div>${l.map(c=>vrow(c,{sub:""})).join("")}` }).join("")}
+        ${vscale(ren)}</div></div></div>
+    <div class="group"><div class="group-h"><span class="gname">Saúde dos produtos</span><span class="gcount">${ps.length} produtos${metaCpl?` · meta de CPL ${brl0(metaCpl)}`:""}</span></div>
+      <div class="hgrid">${ord.map(healthCard).join("")}</div></div>`;
 }
 function torreVisual(){
   if(!S.contasOk) return `<div class="banner">Para ver os gráficos de verba e saúde das campanhas, falta rodar o arquivo <b>06-torre-visual.sql</b> no Supabase.</div>`;
-  const contas=S.contas||[];
-  if(!contas.length) return `<div class="banner">Os gráficos aparecem depois da próxima verificação (de hora em hora).</div>`;
-  const ativas=contas.filter(c=>c.saude!=="parada");
-  const sum=(k,l=ativas)=>l.reduce((a,c)=>a+Number(c[k]||0),0);
-  const meta=contas.filter(c=>c.plataforma==="meta");
-  const g7=sum("gasto_7d"), gA=sum("gasto_ant"), l7=sum("leads_7d",meta), lA=sum("leads_ant",meta), g7m=sum("gasto_7d",meta), gAm=sum("gasto_ant",meta);
-  const cpl=l7?g7m/l7:null, cplA=lA?gAm/lA:null;
-  const cnt=k=>contas.filter(c=>c.saude===k).length, tot=contas.length;
-  const seg=["urgente","atencao","ok","parada"].map(k=>({k,n:cnt(k)})).filter(x=>x.n);
+  const all=S.contas||[];
+  if(!all.length) return `<div class="banner">Os gráficos aparecem depois da próxima verificação (de hora em hora).</div>`;
+  if(!S.torreTab) S.torreTab="geral";
+  if(S.torreTab!=="geral") return torreTabs()+torreProdutos(S.torreTab)+`<div class="group-h" style="margin-top:6px"><span class="gname">Alertas de ${esc(clientName(S.torreTab))}</span></div>`;
+  const contas=all.filter(c=>c.plataforma!=="produto");
   const ord=[...contas].sort((a,b)=>SAUDE_ORD[a.saude]-SAUDE_ORD[b.saude]||contaNome(a).localeCompare(contaNome(b),"pt"));
-  return `<div class="kpis">
-      <div class="kpi"><small>Investido · 7 dias</small><b>${brl0(g7)}</b>${delta(g7,gA,"neutro").replace(' good','').replace(' bad','')}</div>
-      <div class="kpi"><small>Leads do Meta · 7 dias</small><b>${nfmt(l7)}</b>${delta(l7,lA,"sobe")}</div>
-      <div class="kpi"><small>CPL médio do Meta · 7 dias</small><b>${cpl==null?"—":brl(cpl)}</b>${cpl!=null?delta(cpl,cplA,"desce"):""}</div>
-      <div class="kpi"><small>Saúde das contas</small><b>${cnt("ok")} <span class="of">de ${tot} saudáveis</span></b>
-        <span class="stack" role="img" aria-label="${seg.map(x=>`${x.n} ${SAUDE[x.k][0].toLowerCase()}`).join(", ")}">${seg.map(x=>`<i class="${SAUDE[x.k][1]}" style="flex:${x.n}" title="${x.n} ${SAUDE[x.k][0]}"></i>`).join("")}</span>
-        <span class="stack-leg">${seg.map(x=>`<span><i class="${SAUDE[x.k][1]}"></i>${x.n} ${SAUDE[x.k][0].toLowerCase()}</span>`).join("")}</span></div>
-    </div>
+  return `${torreTabs()}${kpiRow(contas,"Leads do Meta",null,"Saúde das contas")}
     <div class="tgrid">
-      <div class="card"><div class="card-h"><h3>${ic("clock")} Quanto tempo a verba aguenta</h3><small class="muted">no ritmo dos últimos 7 dias</small></div>${verbaChart(contas)}</div>
+      <div class="card"><div class="card-h"><h3>${ic("clock")} Quanto tempo a verba aguenta</h3><small class="muted">no ritmo dos últimos 7 dias · ${contas.filter(c=>c.saude!=="parada").length} contas investindo</small></div>${verbaChart(contas)}</div>
     </div>
-    <div class="group"><div class="group-h"><span class="gname">Saúde das campanhas</span><span class="gcount">${tot} contas · clique para ver o cliente</span></div>
+    <div class="group"><div class="group-h"><span class="gname">Saúde das campanhas</span><span class="gcount">${contas.length} contas · clique para ver o cliente</span></div>
       <div class="hgrid">${ord.map(healthCard).join("")}</div></div>
     <div class="group-h" style="margin-top:6px"><span class="gname">Alertas</span></div>`;
 }
 function viewTorre(){
-  const act=S.alerts.filter(a=>a.ativo), vis=act.filter(a=>S.showSeen||!a.visto_por);
+  const tt=S.torreTab&&S.torreTab!=="geral"?S.torreTab:null;
+  const act=S.alerts.filter(a=>a.ativo&&(!tt||a.cliente===tt)), vis=act.filter(a=>S.showSeen||!a.visto_por);
   const urg=vis.filter(a=>a.nivel==="urgente"), att=vis.filter(a=>a.nivel!=="urgente");
   const st=S.torre, seen=act.filter(a=>a.visto_por).length;
   const group=(title,list,cls)=>list.length?`<div class="group"><div class="group-h"><span class="gname ${cls}">${title}</span><span class="gcount">${list.length}</span></div><div class="alerts">${list.map(alertCard).join("")}</div></div>`:"";
@@ -437,6 +509,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-close]")){ e.target.closest("dialog").close(); return }
   const ap=e.target.closest("[data-approve]"); if(ap && !e.target.closest("dialog")){ const [tid,iid,ok]=ap.dataset.approve.split("|"); ap.disabled=true; approveItem(tid,iid,ok==="1"); return }
   if(e.target.closest("[data-stop]")) return;
+  const tt=e.target.closest("[data-ttab]"); if(tt){ S.torreTab=tt.dataset.ttab; try{localStorage.setItem("ops.torreTab",S.torreTab)}catch(_){} if(location.hash!=="#torre"){ e.preventDefault(); location.hash="#torre" } else render(); window.scrollTo({top:0}); return }
   const add=e.target.closest("[data-add]"); if(add){ openTask(null, JSON.parse(add.dataset.add)); return }
   const tp=e.target.closest("[data-tpl]"); if(tp){ openTpl(S.templates.find(x=>x.id===tp.dataset.tpl)); return }
   const at=e.target.closest("[data-altask]"); if(at){ const a=S.alerts.find(x=>x.id===at.dataset.altask);

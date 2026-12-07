@@ -15,8 +15,12 @@ completos até ontem, comparada com os 7 anteriores):
   conv_zerada  Google Ads: campanha gastou R$ 30+ nos últimos 2 dias com 0 conversões,
                depois de ter 3+ conversões nos 7 dias anteriores. Urgente.
 """
+import html as htmlmod
 import json
+import math
 import os
+import re
+import subprocess
 import sys
 import unicodedata
 import urllib.error
@@ -52,7 +56,34 @@ ACCOUNT_CLIENT = {
     "1995957644254642": "lopes-lil",
     "506-775-7909": "acqua-ibiuna",
     "5067757909": "acqua-ibiuna",
+    "3368621446740076": "fd",            # F&D CA1 - LUZIAC
+    "1828066261048088": "bartozzi",      # Conta Bartozzi 01
+    "1194212551169143": "sancan",        # Grupo Sancan (Oficial)
+    "325147578316576": "azevedo",
+    "2196652100905596": "engefel",
+    "1130066838541637": "lotus",         # Lotus Condominio
+    "529-222-3794": "lotus",             # Google: Condomínio Lotus
+    "249-533-2396": "nova-caucaia",      # Google: Nova Caucaia
+    "684897206138063": "luziac-hub",     # LUZIAC.HUB {ANÚNCIOS IMOBILIÁRIAS}
+    "1034487297269736": "luziac-hub",    # LUZIAC - CA1
+    # contas que investem mas não estão na lista de clientes do Ops: aparecem com o nome abaixo
+    "2746550985642139": None,            # LUZIAC - CA1 MIDRAH
+    "223081706221107": None,             # Pedro Ornellas
+    "1367862524584248": None,            # SEALS (Ousy)
 }
+# Nome mostrado para contas sem cliente no Ops
+ACCOUNT_LABEL = {
+    "2746550985642139": "Midrah",
+    "223081706221107": "Pedro Ornellas",
+    "1367862524584248": "SEALS (Ousy)",
+}
+
+# Painéis dos clientes que controlam verba POR PRODUTO. O Ops lê os produtos, as verbas, as datas
+# "Válida até" e a Black November direto do painel (index.html + metrics.json), com as mesmas regras.
+DASHES = [
+    {"cliente": "lopes-abc", "site": "https://lopesabc.luziac.com.br"},
+    {"cliente": "lopes-lil", "site": "https://lopeslil.luziac.com.br"},
+]
 NAME_HINTS = [
     ("acqua", "acqua-ibiuna"), ("nova caucaia", "nova-caucaia"), ("caucaia", "nova-caucaia"),
     ("sancan", "sancan"), ("lotus", "lotus"), ("abpi", "abpi"), ("altma", "altma"), ("hive", "altma"),
@@ -61,6 +92,17 @@ NAME_HINTS = [
     ("lopes abc", "lopes-abc"), ("lopes - abc", "lopes-abc"), ("lil", "lopes-lil"),
     ("rede lopes", "rede-lopes"), ("luziac", "luziac-hub"),
 ]
+
+
+def label_for(account_id, account_name):
+    aid = str(account_id or "").strip()
+    return ACCOUNT_LABEL.get(aid) or htmlmod.unescape(str(account_name or "")).strip()
+
+
+def dias_txt(dias):
+    """Dias sempre inteiros, arredondados para baixo."""
+    f = math.floor(max(dias, 0))
+    return "hoje" if f == 0 else ("em 1 dia" if f == 1 else f"em {f} dias")
 
 
 def norm(s):
@@ -74,7 +116,7 @@ def client_for(account_id, account_name):
         return ACCOUNT_CLIENT[aid]
     if aid.replace("-", "") in ACCOUNT_CLIENT:
         return ACCOUNT_CLIENT[aid.replace("-", "")]
-    name = norm(account_name)
+    name = norm(htmlmod.unescape(str(account_name or "")))
     for hint, cid in NAME_HINTS:
         if hint in name:
             return cid
@@ -163,7 +205,7 @@ def meta_alerts(rows, accounts, d):
 
     for aid, a in acc.items():
         cid = client_for(aid, a["name"])
-        base = {"cliente": cid, "conta": a["name"], "plataforma": "meta"}
+        base = {"cliente": cid, "conta": label_for(aid, a["name"]), "plataforma": "meta"}
         # CPL
         cpl7 = a["s7"] / a["l7"] if a["l7"] else None
         cplp = a["sp"] / a["lp"] if a["lp"] else None
@@ -199,14 +241,14 @@ def meta_alerts(rows, accounts, d):
                 fundos = saldo + info["balance"]
                 out.append({**base, "id": f"verba:{aid}", "tipo": "verba",
                             "nivel": "urgente" if dias < VERBA_URGENTE_DIAS else "atencao",
-                            "titulo": f"Verba acaba em {max(dias, 0):.1f} dias".replace(".", ","),
+                            "titulo": f"Verba acaba {dias_txt(dias)}",
                             "detalhe": f"Saldo de {brl(max(saldo, 0))} no limite de gastos, no ritmo de {brl(ritmo)}/dia. Fundos disponíveis no Gerenciador: {brl(fundos)}.",
-                            "numeros": {"dias": round(dias, 1), "saldo": round(saldo, 2), "ritmo": round(ritmo, 2)}})
+                            "numeros": {"dias": math.floor(max(dias, 0)), "saldo": round(saldo, 2), "ritmo": round(ritmo, 2)}})
 
     for (aid, cname, name), ad in adset.items():
         if ad["s2"] >= SEM_LEAD_GASTO and ad["l2"] == 0 and ad["lhist"] >= SEM_LEAD_HISTORICO:
             a = acc[aid]
-            out.append({"cliente": client_for(aid, a["name"]), "conta": a["name"], "plataforma": "meta",
+            out.append({"cliente": client_for(aid, a["name"]), "conta": label_for(aid, a["name"]), "plataforma": "meta",
                         "id": f"sem_lead:{aid}:{norm(cname)[:60]}:{norm(name)[:60]}", "tipo": "sem_lead", "nivel": "atencao",
                         "titulo": f"{name or cname or 'Conjunto'} sem leads há 2 dias",
                         "detalhe": f"Campanha {cname}. Gastou {brl(ad['s2'])} ontem e anteontem sem nenhum lead, mas vinha gerando ({int(ad['lhist'])} leads nos 13 dias antes).",
@@ -230,7 +272,7 @@ def google_alerts(rows, d):
             c["cb"] += n(r.get("conversions"))
     for (aid, cname), c in camp.items():
         if c["s2"] >= GOOGLE_GASTO and c["c2"] == 0 and c["cb"] >= GOOGLE_CONV_ANTES:
-            out.append({"cliente": client_for(aid, c["name"]), "conta": c["name"], "plataforma": "google",
+            out.append({"cliente": client_for(aid, c["name"]), "conta": label_for(aid, c["name"]), "plataforma": "google",
                         "id": f"conv_zerada:{aid}:{norm(cname)[:80]}", "tipo": "conv_zerada", "nivel": "urgente",
                         "titulo": f"Google Ads sem conversões: {cname}",
                         "detalhe": f"Gastou {brl(c['s2'])} ontem e anteontem com 0 conversões, depois de {int(c['cb'])} conversões nos 7 dias anteriores. Pode ser tag/ação de conversão quebrada.",
@@ -266,10 +308,187 @@ def account_rows(rows, d, plataforma, lead_key, accounts=None):
         if info and info["cap"] > 0:
             saldo = max(info["cap"] - info["spent"], 0)
             dias = round(saldo / ritmo, 1) if ritmo > 0 else None
-        out.append({"id": f"{plataforma}:{aid}", "aid": aid, "cliente": client_for(aid, a["name"]), "conta": a["name"], "plataforma": plataforma,
+        out.append({"id": f"{plataforma}:{aid}", "aid": aid, "cliente": client_for(aid, a["name"]), "conta": label_for(aid, a["name"]), "plataforma": plataforma,
                     "gasto_7d": round(a["s7"], 2), "leads_7d": a["l7"], "gasto_ant": round(a["sp"], 2), "leads_ant": a["lp"],
                     "ritmo_dia": round(ritmo, 2), "saldo": None if saldo is None else round(saldo, 2), "dias_verba": dias,
                     "serie": [{"d": x, "g": round(a["by"][x][0], 2), "l": a["by"][x][1]} for x in days]})
+    return out
+
+
+# ---------- Produtos (painéis por produto: Lopes ABC e Lopes LIL) ----------
+def fetch_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "luziac-ops-torre", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+def js_const(src, name):
+    """Lê `const NOME = [...]` ou `{...}` do JavaScript do painel e devolve como dado (via node)."""
+    m = re.search(r"const\s+%s\s*=\s*([\[{])" % name, src)
+    if not m:
+        return None
+    i, depth, quote = m.start(1), 0, None
+    j = i
+    while j < len(src):
+        ch = src[j]
+        if quote:
+            if ch == "\\":
+                j += 2; continue
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif src.startswith("//", j):
+            j = src.find("\n", j); j = len(src) if j < 0 else j; continue
+        elif src.startswith("/*", j):
+            j = src.find("*/", j) + 2; continue
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    lit = src[i:j + 1]
+    code = "const v=(" + lit + ");process.stdout.write(JSON.stringify(v))"
+    p = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    if p.returncode:
+        raise RuntimeError(f"{name}: {p.stderr[:200]}")
+    return json.loads(p.stdout)
+
+
+def normkey(s):
+    s = unicodedata.normalize("NFD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def verba_curta(dias, valido, today):
+    """A verba acaba antes da data "Válida até" do painel? (acabar junto com a renovação é o plano, não alerta)."""
+    if dias is None:
+        return False
+    if not valido or valido < today.isoformat():
+        return True  # sem data ou data vencida: vale só o fôlego
+    fim = today + timedelta(days=math.floor(max(dias, 0)))
+    return fim.isoformat() < valido
+
+
+def product_health(cliente, s7, l7, sp, lp, dias, curta=True):
+    if s7 == 0:
+        return "parada"
+    lvl = 0  # 0 ok, 1 atenção, 2 urgente
+    if dias is not None and curta:
+        lvl = 2 if dias < VERBA_URGENTE_DIAS else (1 if dias < VERBA_ATENCAO_DIAS else 0)
+    cpl7 = s7 / l7 if l7 else None
+    cplp = sp / lp if lp else None
+    meta = CPL_META.get(cliente)
+    if meta and cpl7 and cpl7 > meta:
+        lvl = max(lvl, 2 if cpl7 > meta * 1.3 else 1)
+    if cpl7 and cplp and l7 >= CPL_MIN_LEADS and lp >= CPL_MIN_LEADS and cpl7 >= cplp * (1 + CPL_PIOROU):
+        lvl = max(lvl, 2 if cpl7 / cplp - 1 >= 0.6 else 1)
+    return ["ok", "atencao", "urgente"][lvl]
+
+
+def dash_products(dash, today, d):
+    """Produtos de um painel, com as mesmas regras de verba dele (aba Verbas e Black November)."""
+    cliente, site = dash["cliente"], dash["site"]
+    stamp = int(datetime.now().timestamp())
+    html = fetch_text(f"{site}/index.html?t={stamp}")
+    metrics = json.loads(fetch_text(f"{site}/metrics.json?t={stamp}"))
+    PRODUCTS = js_const(html, "PRODUCTS") or []
+    VALID = js_const(html, "VERBA_VALID_UNTIL") or {}
+    BNP = js_const(html, "BN_PRODUCTS") or []
+    if not PRODUCTS:
+        raise RuntimeError(f"{site}: lista de produtos não encontrada")
+    camps = metrics.get("campaigns") or {}
+    bn = metrics.get("blackNovember") or {}
+    regular = {c for p in PRODUCTS for c in [p["campaign"]] + (p.get("alsoCampaigns") or [])}
+
+    def bn_product(c):
+        k = normkey(c)
+        return next((p for p in BNP if any(x in k for x in p.get("keys", []))), None)
+
+    def is_bn_campaign(c):
+        if c in regular:
+            return False
+        if re.search("black", c, re.I) or re.search(r"(^|[-_\s])BN([-_\s]|$)", c):
+            return True
+        p = bn_product(c)
+        return bool(p and p.get("exclusive"))
+
+    bn_rows = []
+    if BNP and bn:
+        for c, doc in camps.items():
+            if is_bn_campaign(c):
+                bn_rows += [{"d": r["d"], "c": c, "spend": r.get("spend") or 0, "leads": r.get("leads") or 0}
+                            for r in doc.get("daily") or [] if bn["from"] <= r["d"] <= bn["to"]]
+        bn_rows += [r for r in bn.get("rows") or [] if not is_bn_campaign(r.get("c", "")) and re.search("black", r.get("a") or "", re.I)]
+
+    days = [d(i) for i in range(14, 0, -1)]
+    last7, prev7 = set(days[7:]), set(days[:7])
+
+    def row(pid, label, grupo, verba, investido, by, valido):
+        for x in days:
+            by[x] = [max(round(by[x][0], 2), 0.0), max(by[x][1], 0)]
+        s7 = round(sum(by[x][0] for x in last7), 2); l7 = sum(by[x][1] for x in last7)
+        sp = round(sum(by[x][0] for x in prev7), 2); lp = sum(by[x][1] for x in prev7)
+        if s7 == 0 and sp == 0:
+            return None  # produto sem investimento nos últimos 14 dias
+        saldo = verba - investido
+        ritmo = s7 / 7
+        dias = (0.0 if saldo <= 0 else round(saldo / ritmo, 2)) if ritmo > 0 else None
+        return {"id": f"produto:{cliente}:{pid}", "cliente": cliente, "conta": label, "plataforma": "produto",
+                "grupo": grupo, "verba": round(verba, 2), "valido_ate": valido,
+                "gasto_7d": round(s7, 2), "leads_7d": l7, "gasto_ant": round(sp, 2), "leads_ant": lp,
+                "ritmo_dia": round(ritmo, 2), "saldo": round(saldo, 2), "dias_verba": dias,
+                "saude": product_health(cliente, s7, l7, sp, lp, dias, verba_curta(dias, valido, today)),
+                "serie": [{"d": x, "g": round(by[x][0], 2), "l": by[x][1]} for x in days]}
+
+    out = []
+    for p in PRODUCTS:
+        if p.get("semVerba"):
+            continue
+        cs = set([p["campaign"]] + (p.get("alsoCampaigns") or []))
+        by = defaultdict(lambda: [0.0, 0.0]); total = 0.0
+        for c in cs:
+            for r in (camps.get(c) or {}).get("daily") or []:
+                by[r["d"]][0] += r.get("spend") or 0; by[r["d"]][1] += r.get("leads") or 0
+                total += r.get("spend") or 0
+        for r in bn_rows:  # Black November não entra na verba regular do produto
+            if r["c"] in cs:
+                by[r["d"]][0] -= r["spend"]; by[r["d"]][1] -= r["leads"]; total -= r["spend"]
+        x = row(p["slug"], p["label"], None, float(p.get("seedTotal") or 0), total, by, VALID.get(p["slug"]))
+        if x:
+            out.append(x)
+    if bn and today.isoformat() <= bn.get("to", ""):
+        for p in BNP:
+            by = defaultdict(lambda: [0.0, 0.0]); total = 0.0
+            for r in bn_rows:
+                if bn_product(r["c"]) is p:
+                    by[r["d"]][0] += r["spend"]; by[r["d"]][1] += r["leads"]; total += r["spend"]
+            x = row("bn-" + normkey(p["label"]), p["label"], "Black November", float(p.get("budget") or 0), total, by, bn["to"])
+            if x:
+                out.append(x)
+    return out
+
+
+def product_alerts(rows, today):
+    out = []
+    for c in rows:
+        dias = c["dias_verba"]
+        if dias is None or c["gasto_7d"] == 0 or dias >= VERBA_ATENCAO_DIAS or not verba_curta(dias, c.get("valido_ate"), today):
+            continue
+        nome = c["conta"] + (" (Black November)" if c.get("grupo") else "")
+        quando = "acabou" if c["saldo"] <= 0 else f"acaba {dias_txt(dias)}"
+        v = c.get("valido_ate")
+        fim_txt = "do fim da promoção" if c.get("grupo") else "da renovação"
+        validade = (f" A verba vale até {v[8:10]}/{v[5:7]}, então acaba antes {fim_txt}." if v and v >= today.isoformat()
+                    else f" A data \"Válida até\" do painel ({v[8:10]}/{v[5:7]}) já passou: atualize a verba no painel." if v else "")
+        out.append({"cliente": c["cliente"], "conta": nome, "plataforma": "produto",
+                    "id": f"verba_produto:{c['cliente']}:{c['id'].split(':')[2]}", "tipo": "verba",
+                    "nivel": "urgente" if dias < VERBA_URGENTE_DIAS else "atencao",
+                    "titulo": f"Verba do {nome} {quando}",
+                    "detalhe": f"Saldo de {brl(max(c['saldo'], 0))} de {brl(c['verba'])} (verba do painel), no ritmo de {brl(c['ritmo_dia'])}/dia.{validade}",
+                    "numeros": {"dias": math.floor(max(dias, 0)), "saldo": c["saldo"], "ritmo": c["ritmo_dia"]}})
     return out
 
 
@@ -304,6 +523,19 @@ def main():
         print(f"Google: {len(g)} linhas")
     except Exception as e:
         errors.append(str(e)); print("ERRO Google:", e, file=sys.stderr)
+
+    produtos, prod_ok = [], True
+    for dash in DASHES:
+        try:
+            rows_p = dash_products(dash, today, d)
+            produtos += rows_p
+            print(f"Painel {dash['cliente']}: {len(rows_p)} produtos")
+        except Exception as e:
+            prod_ok = False
+            errors.append(f"painel {dash['cliente']}: {e}"[:200]); print("ERRO painel", dash["cliente"], e, file=sys.stderr)
+    alerts += product_alerts(produtos, today)
+    if prod_ok:
+        ok_platforms.add("produto")
 
     uniq = {}
     for a in alerts:
@@ -343,10 +575,23 @@ def main():
             c.pop("aid", None)
         if contas:
             sb(skey, "POST", "torre_contas?on_conflict=id", contas, "resolution=merge-duplicates,return=minimal")
+        for c in produtos:
+            c["atualizado_em"] = now
+        if produtos:
+            try:
+                sb(skey, "POST", "torre_contas?on_conflict=id", produtos, "resolution=merge-duplicates,return=minimal")
+            except RuntimeError as e:
+                if "PGRST204" not in str(e):
+                    raise
+                # SQL 07 ainda não rodou: grava sem verba/validade/grupo
+                errors.append("rode o 07-produtos-na-torre.sql no Supabase")
+                sb(skey, "POST", "torre_contas?on_conflict=id",
+                   [{k: v for k, v in c.items() if k not in ("grupo", "verba", "valido_ate")} for c in produtos],
+                   "resolution=merge-duplicates,return=minimal")
         for plat in ok_platforms:
-            keep = ",".join(f'"{c["id"]}"' for c in contas if c["plataforma"] == plat) or '""'
+            keep = ",".join(f'"{c["id"]}"' for c in contas + produtos if c["plataforma"] == plat) or '""'
             sb(skey, "DELETE", f"torre_contas?plataforma=eq.{plat}&id=not.in.({urllib.parse.quote(keep)})", None, "return=minimal")
-        print(f"{len(contas)} contas nos gráficos")
+        print(f"{len(contas)} contas e {len(produtos)} produtos nos gráficos")
     except Exception as e:  # tabela ainda não criada (SQL 06) não pode derrubar os alertas
         errors.append(f"gráficos: {e}"[:200]); print("ERRO gráficos:", e, file=sys.stderr)
     sb(skey, "PATCH", "torre_status?id=eq.1", {"ultima_execucao": now, "contas": n_accounts, "erro": "; ".join(errors)[:500] or None}, "return=minimal")
